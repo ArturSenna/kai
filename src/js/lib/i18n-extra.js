@@ -55,6 +55,10 @@ export const EN_EXTRA = {
   'Marcar as legendas embutidas nas fontes': 'Mark built-in subtitles on sources',
   'O PC lê o começo dos primeiros arquivos da lista; o debrid pode registrar cada um como baixado': 'The PC reads the start of the first files in the list; your debrid service may log each one as a download',
   'ajustada em {n}s para acompanhar o arquivo': 'shifted {n}s to match the file',
+  'Conexão nova com o vídeo': 'New connection to the video',
+  'Reabre o arquivo depois de baixar tanto; evita os engasgos que surgem depois de muito tempo assistindo': 'Reopens the file after this much has downloaded; heads off the stutter that sets in after long viewing',
+  'A cada {n} GB': 'Every {n} GB',
+  'Abrindo uma conexão nova com o vídeo (a cada {n} GB)...': 'Opening a new connection to the video (every {n} GB)...',
 };
 
 export const AR_EXTRA = {
@@ -112,4 +116,8 @@ export const AR_EXTRA = {
   'Marcar as legendas embutidas nas fontes': 'تمييز الترجمات المضمّنة في المصادر',
   'O PC lê o começo dos primeiros arquivos da lista; o debrid pode registrar cada um como baixado': 'يقرأ الكمبيوتر بداية أول الملفات في القائمة؛ قد تسجّل خدمة debrid كلًا منها كتنزيل',
   'ajustada em {n}s para acompanhar o arquivo': 'أُزيحت {n} ث لتتوافق مع الملف',
+  'Conexão nova com o vídeo': 'اتصال جديد بالفيديو',
+  'Reabre o arquivo depois de baixar tanto; evita os engasgos que surgem depois de muito tempo assistindo': 'يعيد فتح الملف بعد تنزيل هذا القدر؛ يتفادى التقطّع الذي يظهر بعد المشاهدة الطويلة',
+  'A cada {n} GB': 'كل {n} غيغابايت',
+  'Abrindo uma conexão nova com o vídeo (a cada {n} GB)...': 'جارٍ فتح اتصال جديد بالفيديو (كل {n} غيغابايت)...',
 };

@@ -20,6 +20,7 @@ import * as theme from '../lib/theme.js';
 import { PORTUGUESE_BR } from '../lib/lang.js';
 import * as probe from '../lib/probe.js';
 import * as relay from '../lib/relay.js';
+import * as renew from '../lib/streamrenew.js';
 
 const SUB_LANGS = [
   { label: 'Inglês', value: ['eng', 'en'] },
@@ -491,6 +492,17 @@ export function SettingsView() {
       'skipMode',
       s.skipMode,
       { prompt: t('Mostrar botão'), auto: t('Automático'), off: t('Desligado') }[s.skipMode] || t('Automático')
+    );
+    // lib/streamrenew.js: a new connection to the file every so many GB the TV has fetched.
+    const renewGB = s.reopenEveryGB === undefined || s.reopenEveryGB === null ? renew.DEFAULT_GB : Number(s.reopenEveryGB);
+    const gbLabel = (gb) => (gb > 0 ? t('A cada {n} GB', { n: gb }) : t('Desligado'));
+    choose(
+      t('Conexão nova com o vídeo'),
+      t('Reabre o arquivo depois de baixar tanto; evita os engasgos que surgem depois de muito tempo assistindo'),
+      renew.CHOICES.map((gb) => ({ id: gb, label: gbLabel(gb) })),
+      'reopenEveryGB',
+      renewGB,
+      gbLabel(renewGB)
     );
 
     // ---- Metadados (opcional, como no Kai) ----

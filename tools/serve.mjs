@@ -12,6 +12,9 @@ const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; ch
 // TEST_VIDEO=<url> swaps the first test source, e.g. for an MKV with several audio and subtitle tracks.
 const TEST_VIDEO = process.env.TEST_VIDEO || 'https://test-videos.co.uk/vids/bigbuckbunny/mp4/h264/720/Big_Buck_Bunny_720_10s_5MB.mp4';
 const TEST_LONG = 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8'; // ~10 min (HLS)
+// TEST_SIZE="60 GB" gives the first test source that size in its title, the way add-ons write it
+// (the player counts the data it fetches from it: a new connection every few GB).
+const TEST_SIZE = process.env.TEST_SIZE || '';
 // TEST_SUBS=<folder> lists every .srt in it as an add-on subtitle (language from the name:
 // "anything.pob.srt" or "anything.pob.123.srt"), e.g. real ones to try the sync test against.
 const TEST_SUBS = process.env.TEST_SUBS ? path.resolve(process.env.TEST_SUBS) : '';
@@ -31,7 +34,7 @@ function testAddon(p, res) {
   if (p.startsWith('/test-addon/stream/')) {
     return json({
       streams: [
-        { name: 'Teste\nMP4 720p', title: 'Big Buck Bunny (10s)\nH.264 · AAC', url: TEST_VIDEO, behaviorHints: { bingeGroup: 'kai-test' } },
+        { name: 'Teste\nMP4 720p', title: 'Big Buck Bunny (10s)\nH.264 · AAC' + (TEST_SIZE ? ' 💾 ' + TEST_SIZE : ''), url: TEST_VIDEO, behaviorHints: { bingeGroup: 'kai-test' } },
         { name: 'Teste\nHLS longo', title: 'Big Buck Bunny (10 min)\nHLS', url: TEST_LONG, behaviorHints: { bingeGroup: 'kai-test-long' } },
       ],
     });

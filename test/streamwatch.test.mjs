@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Watch, SETTLE_MS, FREEZE_MS, RECONNECT_GAP_MS, PC_HOLD_MS, PC_SHOWN_HOLD_MS } from '../src/js/lib/streamwatch.js';
+import { Watch, SETTLE_MS, FREEZE_MS, RECONNECT_GAP_MS, WINDOW_MS, MAX_RECONNECTS, PC_HOLD_MS, PC_SHOWN_HOLD_MS } from '../src/js/lib/streamwatch.js';
 
 // Drives a Watch the way the player does: a tick every 250 ms, the playhead moving or not.
 function Player(w) {
@@ -123,13 +123,13 @@ test('pausing is not a stall', () => {
   assert.deepEqual(p.seen, []);
 });
 
-test('stalling every few seconds: reopen once, then say the source is slow, then one last reopen', () => {
+test('stalling every few seconds: reopen, then say the source is slow, then a few more tries', () => {
   const w = Watch();
   const p = Player(w);
   w.disrupted(p.now());
   p.play(40 * 60000); // fine for 40 minutes
-  for (let i = 0; i < 4; i++) p.stutter(3000, 2000);
-  assert.deepEqual(p.seen, ['stall', 'stall', 'stall', 'reconnect']);
+  for (let i = 0; i < 3; i++) p.stutter(3000, 2000);
+  assert.deepEqual(p.seen, ['stall', 'stall', 'reconnect']);
 
   // The player reopens the stream: the video is not "active" until it plays again.
   w.disrupted(p.now());
@@ -140,21 +140,47 @@ test('stalling every few seconds: reopen once, then say the source is slow, then
   // Still stalling on the new connection: no second reopen straight away, tell the user once.
   p.seen.length = 0;
   for (let i = 0; i < 8; i++) p.stutter(3000, 2000);
-  assert.deepEqual(p.seen, ['stall', 'stall', 'stall', 'slow', 'stall', 'stall', 'stall', 'stall']);
+  assert.deepEqual(p.seen, ['stall', 'stall', 'slow', 'stall', 'stall', 'stall', 'stall', 'stall']);
 
-  // Later on, one more try; after that the app leaves the stream alone.
-  p.seen.length = 0;
-  p.play(RECONNECT_GAP_MS);
-  for (let i = 0; i < 4; i++) p.stutter(3000, 2000);
-  assert.deepEqual(p.seen, ['stall', 'stall', 'stall', 'reconnect']);
-  w.disrupted(p.now());
-  p.idle(5000);
-  w.disrupted(p.now());
-  p.play(RECONNECT_GAP_MS + SETTLE_MS);
+  // Later on, more tries, up to MAX_RECONNECTS; after that the app leaves the stream alone.
+  for (let n = 2; n <= MAX_RECONNECTS; n++) {
+    p.seen.length = 0;
+    p.play(Math.max(RECONNECT_GAP_MS, WINDOW_MS));
+    for (let i = 0; i < 3; i++) p.stutter(3000, 2000);
+    assert.deepEqual(p.seen, ['stall', 'stall', 'reconnect']);
+    w.disrupted(p.now());
+    p.idle(5000);
+    w.disrupted(p.now());
+  }
+  p.play(Math.max(RECONNECT_GAP_MS, WINDOW_MS));
   p.seen.length = 0;
   for (let i = 0; i < 6; i++) p.stutter(3000, 2000);
   assert.equal(p.seen.indexOf('reconnect'), -1);
-  assert.equal(w.summary(p.now()).reconnects, 2);
+  assert.equal(w.summary(p.now()).reconnects, MAX_RECONNECTS);
+});
+
+test('the report of 2026-12-02: half a minute of film, a few seconds stuck, over and over: reopened', () => {
+  const w = Watch();
+  const p = Player(w);
+  w.disrupted(p.now());
+  p.play(60 * 60000);
+  for (let i = 0; i < 3; i++) p.stutter(30000, 5000); // a stall start every 35 s (4 in 90 s never happened)
+  assert.deepEqual(p.seen, ['stall', 'stall', 'reconnect']);
+});
+
+test('a new connection the player opened on its own starts with a clean slate', () => {
+  const w = Watch();
+  const p = Player(w);
+  w.disrupted(p.now());
+  p.play(60000);
+  for (let i = 0; i < 2; i++) p.stutter(3000, 2000);
+  w.reopened(p.now());
+  p.idle(3000);
+  w.disrupted(p.now());
+  p.play(SETTLE_MS + 1000);
+  p.stutter(3000, 2000);
+  assert.deepEqual(p.seen, ['stall', 'stall', 'stall']);
+  assert.equal(w.summary(p.now()).reconnects, 0);
 });
 
 test('a reopen that helped: the earlier stalls are not held against the new connection', () => {
@@ -162,7 +188,7 @@ test('a reopen that helped: the earlier stalls are not held against the new conn
   const p = Player(w);
   w.disrupted(p.now());
   p.play(60000);
-  for (let i = 0; i < 4; i++) p.stutter(3000, 2000);
+  for (let i = 0; i < 3; i++) p.stutter(3000, 2000);
   w.disrupted(p.now());
   p.idle(5000);
   w.disrupted(p.now());

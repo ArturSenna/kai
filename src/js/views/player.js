@@ -22,6 +22,7 @@ import * as probe from '../lib/probe.js';
 import * as trackselect from '../lib/trackselect.js';
 import * as asscanvas from '../lib/asscanvas.js';
 import * as streamwatch from '../lib/streamwatch.js';
+import * as renew from '../lib/streamrenew.js';
 import * as synccheck from '../lib/synccheck.js';
 import * as audiodecode from '../lib/audiodecode.js';
 import * as pcread from '../lib/pcread.js';
@@ -145,6 +146,9 @@ function PlayerView(opts) {
     preloadIndex = null;
     embeddedAuto = false;
     watch = streamwatch.Watch();
+    tally = renew.Tally();
+    pausedSince = 0;
+    holdPaused = false;
     ahead = { n: 0, sum: 0, min: Infinity, max: 0 };
     toldSlow = false;
     segments = [];
@@ -438,12 +442,13 @@ function PlayerView(opts) {
     if (pendingStart > 0) {
       try {
         videoEl.currentTime = pendingStart / 1000;
-        autoResume = true;
+        autoResume = !holdPaused; // reopened while the viewer had paused: stays paused
       } catch (e) {
         /* ignore */
       }
       pendingStart = 0;
     }
+    holdPaused = false;
     updateTimes();
     loadSegments();
   });
@@ -837,6 +842,12 @@ function PlayerView(opts) {
     if (!what) return;
     diag('sem-dados:' + what + (pcReading() ? ':pc-lendo' : ''));
     noteStream();
+    // This connection has already carried half its share of the file (lib/streamrenew.js): the
+    // video is waiting anyway, so a new connection now costs nothing extra.
+    if (what === 'stall' && renewEvery() && renew.renewNow(carried(), renewEvery(), 'stall')) {
+      renewAt(videoEl.currentTime, false);
+      return;
+    }
     // A torrent coming through the PC is as fast as its peers: reopening changes nothing there.
     if (what === 'reconnect' && viaServer) what = 'slow';
     if (what === 'reconnect') reopenAt(videoEl.currentTime);
@@ -865,6 +876,63 @@ function PlayerView(opts) {
     }
   }
 
+  // ---- A new connection every few GB (lib/streamrenew.js) ----
+  let tally = renew.Tally();
+  let pausedSince = 0;
+  let holdPaused = false; // the reopen under way was made during a pause: don't start playing
+
+  // Bytes per connection before a new one, or 0: off, or not a direct link the TV fetches itself
+  // (a torrent or a conversion through the PC gains nothing from a new connection).
+  function renewEvery() {
+    if (viaServer || triedTranscode || !mediaUrl) return 0;
+    return renew.everyBytes(store.settings().reopenEveryGB);
+  }
+
+  // Bytes the TV's current connection has brought in (0 when the file's size or length is unknown).
+  function carried() {
+    return tally.seconds() * renew.rate(renew.fileBytes(stream), videoEl.duration);
+  }
+
+  // The end of what the TV holds from pos on, or null when it doesn't say.
+  function loadedTo(pos) {
+    try {
+      const b = videoEl.buffered;
+      for (let i = 0; i < b.length; i++) if (b.start(i) <= pos + 0.5 && b.end(i) >= pos) return b.end(i);
+    } catch (e) {
+      /* this TV doesn't say */
+    }
+    return null;
+  }
+
+  function tickRenew(nowMs, pos) {
+    if (!alive || !hasPlayed || videoEl.ended || videoEl.seeking || seekTarget !== null) {
+      pausedSince = 0;
+      return;
+    }
+    tally.tick(pos, loadedTo(pos));
+    if (!videoEl.paused) pausedSince = 0;
+    else if (!pausedSince) pausedSince = nowMs;
+    const every = renewEvery();
+    // In the last minutes the TV holds most of what's left: a new connection would only interrupt.
+    if (!every || videoEl.duration - pos < renew.END_MS / 1000) return;
+    if (moving() && renew.renewNow(carried(), every, 'playing')) renewAt(pos, false);
+    // The viewer paused a while ago and the connection is near its share: renew it now, while
+    // there's nothing to interrupt.
+    else if (pausedSince && nowMs - pausedSince >= renew.PAUSE_MS && renew.renewNow(carried(), every, 'paused')) renewAt(pos, true);
+  }
+
+  function renewAt(pos, paused) {
+    const gb = renewEvery() / renew.GB;
+    diag('conexao-nova:' + (carried() / renew.GB).toFixed(2) + 'GB' + (paused ? ':pausado' : ''));
+    log.info('Nova conexão com o vídeo após ~' + (carried() / renew.GB).toFixed(2) + ' GB (a cada ' + gb + ' GB)');
+    reopenAt(pos, { planned: true, paused: paused });
+    noteStream();
+  }
+
+  function gbText(bytes) {
+    return (bytes / renew.GB).toFixed(1) + ' GB';
+  }
+
   // What happened to this video's stream, for Settings → Playback diagnostics.
   function noteStream() {
     const s = watch.summary(Date.now());
@@ -876,6 +944,21 @@ function PlayerView(opts) {
     ];
     if (s.stalls) rows.push({ label: 'Reconnects: ' + s.reconnects, sub: 'PC reading the file at ' + s.pcBusy + ' of ' + s.stalls + ' stalls' });
     rows.push({ label: 'TV buffer ahead: ' + (ahead.n ? Math.round(ahead.sum / ahead.n) + ' s (' + Math.round(ahead.min) + '–' + Math.round(ahead.max) + ')' : 'not reported') });
+    const every = renewEvery();
+    const perSec = renew.rate(renew.fileBytes(stream), videoEl.duration);
+    const ts = tally.summary();
+    rows.push({
+      label: 'New connection every: ' + (every ? gbText(every) + ' · renewed ' + ts.renewed + ' times' : viaServer || triedTranscode ? 'not for a stream through the PC' : 'off'),
+      sub: perSec ? 'this connection ~' + gbText(ts.seconds * perSec) + ' · this video ~' + gbText(ts.allSeconds * perSec) : 'file size unknown: can\'t count',
+    });
+    // A picture that freezes while the clock runs on isn't a stall the app can see: the TV's frame
+    // counts may show it.
+    try {
+      const q = videoEl.getVideoPlaybackQuality && videoEl.getVideoPlaybackQuality();
+      if (q && q.totalVideoFrames > 0) rows.push({ label: 'Frames: ' + q.totalVideoFrames + ' shown · ' + q.droppedVideoFrames + ' dropped' });
+    } catch (e) {
+      /* not reported */
+    }
     const preload = settings.embeddedPreload === false ? 'off' : s.quiet ? 'paused for this video' : preloadIndex !== null ? 'on' : 'no track to load';
     rows.push({ label: 'Subtitle pre-load: ' + preload });
     rows.push(syncRow());
@@ -883,10 +966,19 @@ function PlayerView(opts) {
   }
 
   let audioAfterReopen = null; // audio track to put back once a reopened video plays again
-  function reopenAt(pos) {
-    watch.disrupted(Date.now());
-    showSpinner(true);
-    toast(t('Reconectando ao vídeo...'));
+  // how: { planned: a new connection every few GB (lib/streamrenew.js), paused: the viewer had
+  // paused, stay paused }.
+  function reopenAt(pos, how) {
+    const planned = !!(how && how.planned);
+    const paused = !!(how && how.paused);
+    if (planned) watch.reopened(Date.now());
+    else watch.disrupted(Date.now());
+    tally.opened(planned);
+    pausedSince = 0;
+    holdPaused = paused;
+    if (!paused) showSpinner(true);
+    if (planned) toast(t('Abrindo uma conexão nova com o vídeo (a cada {n} GB)...', { n: renewEvery() / renew.GB }));
+    else toast(t('Reconectando ao vídeo...'));
     pendingStart = Math.max(0, pos - 1) * 1000;
     const src = videoEl.currentSrc || mediaUrl;
     try {
@@ -901,7 +993,7 @@ function PlayerView(opts) {
       if (!alive) return;
       hasPlayed = false;
       audioAfterReopen = currentAudio;
-      videoEl.autoplay = true;
+      videoEl.autoplay = !paused;
       videoEl.src = src;
       nativeOffDone = false;
       // Legenda embutida nativa precisa ser reaplicada no novo mediaId.
@@ -1785,6 +1877,7 @@ function PlayerView(opts) {
           const now = videoEl.currentTime;
           const nowMs = Date.now();
           onStall(watch.tick(nowMs, now, moving(), pcReading()));
+          tickRenew(nowMs, now);
           // The PC reads the file for subtitles only while the video itself has all it needs.
           Object.keys(embLoaders).forEach((i) => {
             const shown = !!currentSub.extracted && currentSub.index === Number(i);

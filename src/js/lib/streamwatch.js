@@ -11,10 +11,12 @@
 
 export const SETTLE_MS = 8000; // after a seek/start/track switch, waiting is normal for this long
 export const FREEZE_MS = 1500; // the picture standing still this long is a stall, event or no event
-export const WINDOW_MS = 90000;
-export const THRASH = 4; // stalls within WINDOW_MS: the stream is no longer keeping up
-export const RECONNECT_GAP_MS = 180000; // at most one reopen in this long
-export const MAX_RECONNECTS = 2; // per video
+// Stalls whose starts fit in WINDOW_MS: the stream is no longer keeping up. Was 4 in 90 s until
+// 2026-12-02: a film stopping every 20–30 s, a few seconds each time, never had 4 in 90 s.
+export const WINDOW_MS = 150000;
+export const THRASH = 3;
+export const RECONNECT_GAP_MS = 120000; // at most one reopen in this long
+export const MAX_RECONNECTS = 4; // per video (the planned ones of lib/streamrenew.js aren't counted)
 export const PC_HOLD_MS = 60000; // background reading on the PC stays off this long after a stall
 export const PC_SHOWN_HOLD_MS = 10000; // ...and this long for the subtitle that is on screen
 export const PC_QUIET_WINDOW_MS = 600000;
@@ -77,6 +79,12 @@ export function Watch() {
     // Something that makes the video wait for a good reason: start, seek, reopen, audio switch.
     disrupted: (now) => {
       settledAt = now;
+    },
+    // The player opened a new connection on its own (lib/streamrenew.js): judged on its own too.
+    reopened: (now) => {
+      end(now);
+      settledAt = now;
+      recent = [];
     },
     // Call a few times a second. pos: the playhead (s). active: the video should be moving
     // (started, not paused, not seeking, not over). Returns '', 'stall', 'reconnect' or 'slow'.

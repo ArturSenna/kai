@@ -5696,7 +5696,11 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
     "Pronto. Escolha uma legenda para tocar.": "Done. Pick a subtitle to play with.",
     "Marcar as legendas embutidas nas fontes": "Mark built-in subtitles on sources",
     "O PC lê o começo dos primeiros arquivos da lista; o debrid pode registrar cada um como baixado": "The PC reads the start of the first files in the list; your debrid service may log each one as a download",
-    "ajustada em {n}s para acompanhar o arquivo": "shifted {n}s to match the file"
+    "ajustada em {n}s para acompanhar o arquivo": "shifted {n}s to match the file",
+    "Conexão nova com o vídeo": "New connection to the video",
+    "Reabre o arquivo depois de baixar tanto; evita os engasgos que surgem depois de muito tempo assistindo": "Reopens the file after this much has downloaded; heads off the stutter that sets in after long viewing",
+    "A cada {n} GB": "Every {n} GB",
+    "Abrindo uma conexão nova com o vídeo (a cada {n} GB)...": "Opening a new connection to the video (every {n} GB)..."
   };
   var AR_EXTRA = {
     "Português (Brasil)": "البرتغالية (البرازيل)",
@@ -5752,7 +5756,11 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
     "Pronto. Escolha uma legenda para tocar.": "تم. اختر ترجمة للتشغيل.",
     "Marcar as legendas embutidas nas fontes": "تمييز الترجمات المضمّنة في المصادر",
     "O PC lê o começo dos primeiros arquivos da lista; o debrid pode registrar cada um como baixado": "يقرأ الكمبيوتر بداية أول الملفات في القائمة؛ قد تسجّل خدمة debrid كلًا منها كتنزيل",
-    "ajustada em {n}s para acompanhar o arquivo": "أُزيحت {n} ث لتتوافق مع الملف"
+    "ajustada em {n}s para acompanhar o arquivo": "أُزيحت {n} ث لتتوافق مع الملف",
+    "Conexão nova com o vídeo": "اتصال جديد بالفيديو",
+    "Reabre o arquivo depois de baixar tanto; evita os engasgos que surgem depois de muito tempo assistindo": "يعيد فتح الملف بعد تنزيل هذا القدر؛ يتفادى التقطّع الذي يظهر بعد المشاهدة الطويلة",
+    "A cada {n} GB": "كل {n} غيغابايت",
+    "Abrindo uma conexão nova com o vídeo (a cada {n} GB)...": "جارٍ فتح اتصال جديد بالفيديو (كل {n} غيغابايت)..."
   };
 
   // src/js/lib/i18n.js
@@ -9319,10 +9327,10 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
   // src/js/lib/streamwatch.js
   var SETTLE_MS = 8e3;
   var FREEZE_MS = 1500;
-  var WINDOW_MS = 9e4;
-  var THRASH = 4;
-  var RECONNECT_GAP_MS = 18e4;
-  var MAX_RECONNECTS = 2;
+  var WINDOW_MS = 15e4;
+  var THRASH = 3;
+  var RECONNECT_GAP_MS = 12e4;
+  var MAX_RECONNECTS = 4;
   var PC_HOLD_MS = 6e4;
   var PC_SHOWN_HOLD_MS = 1e4;
   var PC_QUIET_WINDOW_MS = 6e5;
@@ -9392,6 +9400,12 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
       disrupted: function disrupted(now) {
         settledAt = now;
       },
+      // The player opened a new connection on its own (lib/streamrenew.js): judged on its own too.
+      reopened: function reopened(now) {
+        end(now);
+        settledAt = now;
+        recent2 = [];
+      },
       // Call a few times a second. pos: the playhead (s). active: the video should be moving
       // (started, not paused, not seeking, not over). Returns '', 'stall', 'reconnect' or 'slow'.
       tick: function tick(now, pos, active, pcReading) {
@@ -9439,6 +9453,77 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
     };
   }
 
+  // src/js/lib/streamrenew.js
+  var GB = 1024 * 1024 * 1024;
+  var CHOICES = [0, 1, 2, 3, 4, 6];
+  var DEFAULT_GB = 2;
+  var PAUSE_SHARE = 0.75;
+  var STALL_SHARE = 0.5;
+  var PAUSE_MS = 3e3;
+  var END_MS = 18e4;
+  function everyBytes(setting) {
+    var gb = setting === void 0 || setting === null || setting === "" ? DEFAULT_GB : Number(setting);
+    return gb > 0 ? gb * GB : 0;
+  }
+  function fileBytes(stream2) {
+    var hinted = stream2 && stream2.behaviorHints && Number(stream2.behaviorHints.videoSize);
+    if (hinted > 0) return hinted;
+    var text = stream2 ? (stream2.title || "") + "\n" + (stream2.description || "") + "\n" + (stream2.name || "") : "";
+    var m = text.match(/(\d+(?:[.,]\d+)?)\s*(TB|TiB|GB|GiB|MB|MiB)\b/i);
+    if (!m) return 0;
+    var n = parseFloat(m[1].replace(",", "."));
+    var unit = m[2].charAt(0).toUpperCase();
+    return Math.round(n * (unit === "T" ? 1024 * GB : unit === "G" ? GB : 1024 * 1024));
+  }
+  function rate(size, duration) {
+    return size > 0 && duration > 0 && isFinite(duration) ? size / duration : 0;
+  }
+  function renewNow(carried, every, when) {
+    if (!every || !(carried > 0)) return false;
+    if (when === "stall") return carried >= every * STALL_SHARE;
+    if (when === "paused") return carried >= every * PAUSE_SHARE;
+    return carried >= every;
+  }
+  function Tally() {
+    var from = null;
+    var reach = null;
+    var secs = 0;
+    var before = 0;
+    var renewed = 0;
+    return {
+      // A new connection (a reopen): counting starts again. planned: opened by renewNow().
+      opened: function opened(planned) {
+        before += secs;
+        secs = 0;
+        if (planned) renewed++;
+      },
+      // pos: the playhead; loadedTo: the end of what the TV holds from the playhead on (null when the
+      // TV doesn't say: the playhead is used, a little behind the truth).
+      tick: function tick(pos, loadedTo) {
+        var end = Math.max(pos, loadedTo || 0);
+        if (reach === null || pos < from - 2 || pos > reach + 2) {
+          from = pos;
+          reach = end;
+          return;
+        }
+        if (end > reach) {
+          secs += end - reach;
+          reach = end;
+        }
+      },
+      seconds: function seconds() {
+        return secs;
+      },
+      summary: function summary() {
+        return {
+          seconds: secs,
+          allSeconds: before + secs,
+          renewed: renewed
+        };
+      }
+    };
+  }
+
   // src/js/lib/subsync.js
   var STEP = 0.1;
   var FRAME = 0.02;
@@ -9468,9 +9553,9 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
     for (var c = 0; c < cues.length; c++) if (cues[c].start >= from && cues[c].start < to) n++;
     return n;
   }
-  function energies(left, right, rate) {
-    var q = Math.max(1, Math.round(rate / VOICE_RATE));
-    var frame = Math.max(1, Math.round(FRAME * rate / q));
+  function energies(left, right, rate2) {
+    var q = Math.max(1, Math.round(rate2 / VOICE_RATE));
+    var frame = Math.max(1, Math.round(FRAME * rate2 / q));
     var frames = Math.floor(left.length / q / frame);
     var mid = new Float32Array(frames);
     var side = new Float32Array(frames);
@@ -10794,6 +10879,9 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
       preloadIndex = null;
       embeddedAuto = false;
       watch = Watch();
+      tally = Tally();
+      pausedSince = 0;
+      holdPaused = false;
       ahead = {
         n: 0,
         sum: 0,
@@ -11084,10 +11172,11 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
       if (pendingStart > 0) {
         try {
           videoEl.currentTime = pendingStart / 1e3;
-          autoResume = true;
+          autoResume = !holdPaused;
         } catch (e) {}
         pendingStart = 0;
       }
+      holdPaused = false;
       updateTimes();
       loadSegments();
     });
@@ -11460,6 +11549,10 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
       if (!what) return;
       diag("sem-dados:" + what + (pcReading() ? ":pc-lendo" : ""));
       noteStream();
+      if (what === "stall" && renewEvery() && renewNow(carried(), renewEvery(), "stall")) {
+        renewAt(videoEl.currentTime, false);
+        return;
+      }
       if (what === "reconnect" && viaServer) what = "slow";
       if (what === "reconnect") reopenAt(videoEl.currentTime);else if (what === "slow" && !toldSlow) {
         toldSlow = true;
@@ -11482,6 +11575,47 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
         }
       } catch (e) {}
     }
+    var tally = Tally();
+    var pausedSince = 0;
+    var holdPaused = false;
+    function renewEvery() {
+      if (viaServer || triedTranscode || !mediaUrl) return 0;
+      return everyBytes(settings().reopenEveryGB);
+    }
+    function carried() {
+      return tally.seconds() * rate(fileBytes(stream2), videoEl.duration);
+    }
+    function loadedTo(pos) {
+      try {
+        var b = videoEl.buffered;
+        for (var i = 0; i < b.length; i++) if (b.start(i) <= pos + 0.5 && b.end(i) >= pos) return b.end(i);
+      } catch (e) {}
+      return null;
+    }
+    function tickRenew(nowMs, pos) {
+      if (!alive || !hasPlayed || videoEl.ended || videoEl.seeking || seekTarget !== null) {
+        pausedSince = 0;
+        return;
+      }
+      tally.tick(pos, loadedTo(pos));
+      if (!videoEl.paused) pausedSince = 0;else if (!pausedSince) pausedSince = nowMs;
+      var every = renewEvery();
+      if (!every || videoEl.duration - pos < END_MS / 1e3) return;
+      if (moving() && renewNow(carried(), every, "playing")) renewAt(pos, false);else if (pausedSince && nowMs - pausedSince >= PAUSE_MS && renewNow(carried(), every, "paused")) renewAt(pos, true);
+    }
+    function renewAt(pos, paused) {
+      var gb = renewEvery() / GB;
+      diag("conexao-nova:" + (carried() / GB).toFixed(2) + "GB" + (paused ? ":pausado" : ""));
+      log.info("Nova conexão com o vídeo após ~" + (carried() / GB).toFixed(2) + " GB (a cada " + gb + " GB)");
+      reopenAt(pos, {
+        planned: true,
+        paused: paused
+      });
+      noteStream();
+    }
+    function gbText(bytes) {
+      return (bytes / GB).toFixed(1) + " GB";
+    }
     function noteStream() {
       var s = watch.summary(Date.now());
       var rows = [{
@@ -11495,6 +11629,19 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
       rows.push({
         label: "TV buffer ahead: " + (ahead.n ? Math.round(ahead.sum / ahead.n) + " s (" + Math.round(ahead.min) + "–" + Math.round(ahead.max) + ")" : "not reported")
       });
+      var every = renewEvery();
+      var perSec = rate(fileBytes(stream2), videoEl.duration);
+      var ts = tally.summary();
+      rows.push({
+        label: "New connection every: " + (every ? gbText(every) + " · renewed " + ts.renewed + " times" : viaServer || triedTranscode ? "not for a stream through the PC" : "off"),
+        sub: perSec ? "this connection ~" + gbText(ts.seconds * perSec) + " · this video ~" + gbText(ts.allSeconds * perSec) : "file size unknown: can't count"
+      });
+      try {
+        var q = videoEl.getVideoPlaybackQuality && videoEl.getVideoPlaybackQuality();
+        if (q && q.totalVideoFrames > 0) rows.push({
+          label: "Frames: " + q.totalVideoFrames + " shown · " + q.droppedVideoFrames + " dropped"
+        });
+      } catch (e) {}
       var preload = settings2.embeddedPreload === false ? "off" : s.quiet ? "paused for this video" : preloadIndex !== null ? "on" : "no track to load";
       rows.push({
         label: "Subtitle pre-load: " + preload
@@ -11503,10 +11650,17 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
       stream(rows);
     }
     var audioAfterReopen = null;
-    function reopenAt(pos) {
-      watch.disrupted(Date.now());
-      showSpinner(true);
-      toast(t("Reconectando ao vídeo..."));
+    function reopenAt(pos, how) {
+      var planned = !!(how && how.planned);
+      var paused = !!(how && how.paused);
+      if (planned) watch.reopened(Date.now());else watch.disrupted(Date.now());
+      tally.opened(planned);
+      pausedSince = 0;
+      holdPaused = paused;
+      if (!paused) showSpinner(true);
+      if (planned) toast(t("Abrindo uma conexão nova com o vídeo (a cada {n} GB)...", {
+        n: renewEvery() / GB
+      }));else toast(t("Reconectando ao vídeo..."));
       pendingStart = Math.max(0, pos - 1) * 1e3;
       var src = videoEl.currentSrc || mediaUrl;
       try {
@@ -11518,7 +11672,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
         if (!alive) return;
         hasPlayed = false;
         audioAfterReopen = currentAudio;
-        videoEl.autoplay = true;
+        videoEl.autoplay = !paused;
         videoEl.src = src;
         nativeOffDone = false;
         if (currentSub.kind === "embedded" && !currentSub.extracted) {
@@ -12480,6 +12634,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
             var now = videoEl.currentTime;
             var nowMs = Date.now();
             onStall(watch.tick(nowMs, now, moving(), pcReading()));
+            tickRenew(nowMs, now);
             Object.keys(embLoaders).forEach(function (i) {
               var shown = !!currentSub.extracted && currentSub.index === Number(i);
               if (hasPlayed && watch.pcMayRead(nowMs, shown)) embLoaders[i].want(heldForSync(Number(i)) ? checker.wantAt() : now);else embLoaders[i].rest();
@@ -14881,7 +15036,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
   var REPO = "ArturSenna/kai";
   var REPO_URL = "https://github.com/" + REPO;
   var VERSION = "1.2.0";
-  var BUILD = "2026-11-28T01:07:46.552Z";
+  var BUILD = "2026-12-03T00:27:45.086Z";
   var RAW = "https://raw.githubusercontent.com/" + REPO + "/main/";
   var PURGE = "https://purge.jsdelivr.net/gh/" + REPO + "/";
   var FILES = ["package.json", "dist/index.html", "dist/loader.js", "dist/app.js", "dist/app.css", "dist/remote-service.js", "dist/build.json", "dist/jassub/jassub-worker.js"];
@@ -15726,6 +15881,18 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
         auto: t("Automático"),
         off: t("Desligado")
       }[s.skipMode] || t("Automático"));
+      var renewGB = s.reopenEveryGB === void 0 || s.reopenEveryGB === null ? DEFAULT_GB : Number(s.reopenEveryGB);
+      var gbLabel = function gbLabel(gb) {
+        return gb > 0 ? t("A cada {n} GB", {
+          n: gb
+        }) : t("Desligado");
+      };
+      choose(t("Conexão nova com o vídeo"), t("Reabre o arquivo depois de baixar tanto; evita os engasgos que surgem depois de muito tempo assistindo"), CHOICES.map(function (gb) {
+        return {
+          id: gb,
+          label: gbLabel(gb)
+        };
+      }), "reopenEveryGB", renewGB, gbLabel(renewGB));
       body.appendChild(h("div.set-section", {
         text: t("Metadados extras (opcional)")
       }));
