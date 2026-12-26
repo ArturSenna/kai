@@ -14,8 +14,9 @@ const ANSWER_MS = 30000;
 let last = 'not asked'; // for Settings → Playback diagnostics
 
 // What the helper said about the film: { id, audio: [{ lang, title, format, channels, isDefault,
-// mute }] }, or null when there is no helper, or it can't read this file (HLS, AVI...). mute: a format
-// Samsung TVs don't decode.
+// mute }], stream }, or null when there is no helper, or it can't read this file (HLS...). mute: a
+// format Samsung TVs don't decode. stream: the helper can read the film ahead (lib/steady.js); it can
+// do that with some files whose tracks it can't read (AVI...), and `audio` is empty then.
 export function read(url) {
   return relay.ready().then(() => {
     if (!relay.hasAudio()) {
@@ -28,8 +29,8 @@ export function read(url) {
           last = 'not readable: ' + ((file && file.error) || 'no answer');
           return null;
         }
-        last = file.kind + ', ' + file.audio.length + ' audio';
-        return { id: file.id, audio: file.audio.map(describe) };
+        last = file.kind ? file.kind + ', ' + file.audio.length + ' audio' : 'not readable: ' + file.error;
+        return { id: file.id, audio: file.audio.map(describe), stream: !!file.stream };
       },
       () => {
         last = 'the helper gave no answer';
@@ -54,6 +55,18 @@ function describe(tr) {
 // The film with only audio track `index`. The name at the end is for players that look at it.
 export function address(file, index) {
   return relay.HELPER + '/api/play/' + file.id + '/' + index + '/video.mkv';
+}
+
+// The film read ahead by the helper, with only audio track `index` (null: the file as it is).
+export function steadyAddress(file, index) {
+  return relay.HELPER + '/api/stream/' + file.id + '/' + (index === null ? 'all' : index) + '/video.mkv';
+}
+
+// How the reading ahead goes; also tells the helper the film's length (s), to know what the film
+// needs per second. null: no answer.
+export function steadyStatus(file, seconds) {
+  const secs = seconds > 0 && isFinite(seconds) ? Math.round(seconds) : 0;
+  return getJSON(relay.HELPER + '/api/stream?id=' + file.id + '&secs=' + secs, { timeout: 3000, quiet: true }).catch(() => null);
 }
 
 // The helper on this TV is a copy from before it could do this: a restart of the TV loads the new one.

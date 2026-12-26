@@ -5698,7 +5698,9 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
     "O PC lê o começo dos primeiros arquivos da lista; o debrid pode registrar cada um como baixado": "The PC reads the start of the first files in the list; your debrid service may log each one as a download",
     "ajustada em {n}s para acompanhar o arquivo": "shifted {n}s to match the file",
     "Conexão nova com o vídeo": "New connection to the video",
-    "Reabre o arquivo depois de baixar tanto; evita os engasgos que surgem depois de muito tempo assistindo": "Reopens the file after this much has downloaded; heads off the stutter that sets in after long viewing",
+    "Ler o vídeo adiantado": "Read the video ahead",
+    "A TV busca o arquivo em pedaços e troca sozinha as conexões lentas, antes de a imagem parar": "The TV fetches the file in pieces and replaces slow connections by itself, before the picture stops",
+    "Reabre o arquivo depois de baixar tanto; só vale quando o vídeo não é lido adiantado": "Reopens the file after this much has downloaded; only applies when the video isn't read ahead",
     "A cada {n} GB": "Every {n} GB",
     "Áudio: {lang}": "Audio: {lang}",
     "a TV não toca este formato": "the TV can't play this format",
@@ -5761,7 +5763,9 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
     "O PC lê o começo dos primeiros arquivos da lista; o debrid pode registrar cada um como baixado": "يقرأ الكمبيوتر بداية أول الملفات في القائمة؛ قد تسجّل خدمة debrid كلًا منها كتنزيل",
     "ajustada em {n}s para acompanhar o arquivo": "أُزيحت {n} ث لتتوافق مع الملف",
     "Conexão nova com o vídeo": "اتصال جديد بالفيديو",
-    "Reabre o arquivo depois de baixar tanto; evita os engasgos que surgem depois de muito tempo assistindo": "يعيد فتح الملف بعد تنزيل هذا القدر؛ يتفادى التقطّع الذي يظهر بعد المشاهدة الطويلة",
+    "Ler o vídeo adiantado": "قراءة الفيديو مسبقًا",
+    "A TV busca o arquivo em pedaços e troca sozinha as conexões lentas, antes de a imagem parar": "يجلب التلفاز الملف على أجزاء ويستبدل الاتصالات البطيئة من تلقاء نفسه قبل أن تتوقف الصورة",
+    "Reabre o arquivo depois de baixar tanto; só vale quando o vídeo não é lido adiantado": "يعيد فتح الملف بعد تنزيل هذا القدر؛ يسري فقط عندما لا يُقرأ الفيديو مسبقًا",
     "A cada {n} GB": "كل {n} غيغابايت",
     "Áudio: {lang}": "الصوت: {lang}",
     "a TV não toca este formato": "التلفاز لا يشغّل هذه الصيغة",
@@ -6956,6 +6960,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
   var state = {
     ok: false,
     audio: false,
+    stream: false,
     ip: "",
     at: 0
   };
@@ -6971,6 +6976,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
         return state = {
           ok: !!(info2 && info2.relay),
           audio: !!(info2 && info2.audio),
+          stream: !!(info2 && info2.stream),
           ip: info2 && info2.ip || "",
           at: Date.now()
         };
@@ -6978,6 +6984,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
         return state = {
           ok: false,
           audio: false,
+          stream: false,
           ip: "",
           at: Date.now()
         };
@@ -9265,8 +9272,8 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
       return r.label + (r.sub ? " (" + r.sub + ")" : "");
     }).join(" ; "));
   }
-  function stream(rows) {
-    lastStream = rows;
+  function stream(rows2) {
+    lastStream = rows2;
   }
   function report() {
     return loadWebapis().then(function () {
@@ -10487,10 +10494,11 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
           last2 = "not readable: " + (file && file.error || "no answer");
           return null;
         }
-        last2 = file.kind + ", " + file.audio.length + " audio";
+        last2 = file.kind ? file.kind + ", " + file.audio.length + " audio" : "not readable: " + file.error;
         return {
           id: file.id,
-          audio: file.audio.map(describe)
+          audio: file.audio.map(describe),
+          stream: !!file.stream
         };
       }, function () {
         last2 = "the helper gave no answer";
@@ -10512,11 +10520,79 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
   function address(file, index) {
     return HELPER + "/api/play/" + file.id + "/" + index + "/video.mkv";
   }
+  function steadyAddress(file, index) {
+    return HELPER + "/api/stream/" + file.id + "/" + (index === null ? "all" : index) + "/video.mkv";
+  }
+  function steadyStatus(file, seconds) {
+    var secs = seconds > 0 && isFinite(seconds) ? Math.round(seconds) : 0;
+    return getJSON(HELPER + "/api/stream?id=" + file.id + "&secs=" + secs, {
+      timeout: 3e3,
+      quiet: true
+    }).catch(function () {
+      return null;
+    });
+  }
   function needsRestart() {
     return isTizen() && !missing() && !hasAudio();
   }
   function status4() {
     return last2;
+  }
+
+  // src/js/lib/steady.js
+  var ENOUGH_S = 2;
+  function eligible(url3) {
+    return /^https?:\/\//i.test(url3 || "") && !/\.(m3u8?|mpd)([?#]|$)/i.test(url3);
+  }
+  function starved(state4) {
+    return !state4 || !state4.active || state4.ahead < state4.need * ENOUGH_S;
+  }
+  function Judge() {
+    var withData = 0;
+    var without = 0;
+    var waits = 0;
+    return {
+      // what: the answer of lib/streamwatch.js to a stall. Returns what to do about it: the same, or
+      // 'leave' when reading ahead isn't working out for this film: back to the plain link.
+      stall: function stall(what, state4) {
+        var dry = starved(state4);
+        if (dry) without++;else withData++;
+        if (what !== "reconnect" || !dry) return what;
+        return ++waits > 1 ? "leave" : "stall";
+      },
+      summary: function summary() {
+        return {
+          withData: withData,
+          without: without
+        };
+      }
+    };
+  }
+  function mb(bytes) {
+    return Math.round(bytes / 1048576);
+  }
+  function speed(bytes) {
+    return (bytes / 1048576).toFixed(bytes < 10 * 1048576 ? 1 : 0) + " MB/s";
+  }
+  function rows(state4, stalls) {
+    if (!state4) return [];
+    var seconds = state4.need > 0 ? Math.round(state4.ahead / state4.need) : 0;
+    var out = [{
+      label: "Read ahead: " + mb(state4.ahead) + " of " + mb(state4.window) + " MB · ~" + seconds + " s",
+      sub: "memory in use " + mb(state4.memory) + " MB · free on the TV " + mb(state4.free) + " MB"
+    }, {
+      label: "Connections: " + state4.requests + " so far · " + (state4.swaps + state4.splits) + " slow ones relieved · " + state4.errors + " failed",
+      sub: (state4.fastest ? "slowest " + speed(state4.slowest) + " · fastest " + speed(state4.fastest) + " · the film needs " + speed(state4.need) : "the film needs " + speed(state4.need)) + (state4.last ? " · last: " + state4.last : "")
+    }, {
+      label: "Ran out of film: " + state4.dry + " times" + (state4.dry ? " · " + Math.round(state4.dryMs / 1e3) + " s in all" : "")
+    }];
+    if (stalls && stalls.withData + stalls.without) {
+      out.push({
+        label: "Stalls with film waiting: " + stalls.withData + " · without: " + stalls.without,
+        sub: "waiting: the TV's player was stuck · without: the file host was too slow"
+      });
+    }
+    return out;
   }
 
   // src/js/lib/sourcesubs.js
@@ -10785,6 +10861,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
   // src/js/views/player.js
   var HIDE_MS = 5e3;
   var SAVE_MS = 15e3;
+  var steadyRefused = false;
   function openPlayer(opts) {
     push(PlayerView(opts));
   }
@@ -10911,6 +10988,12 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
     var triedTranscode = false;
     var fileAudio = null;
     var fileAudioAsked = null;
+    var helperFile = null;
+    var fed = false;
+    var refusedFed = false;
+    var steadyOff = false;
+    var steadyState = null;
+    var steadyJudge = Judge();
     var oneTrack = null;
     var oneTrackRefused = false;
     var oneTrackTimer = null;
@@ -10953,6 +11036,12 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
       currentAudio = null;
       fileAudio = null;
       fileAudioAsked = null;
+      helperFile = null;
+      fed = false;
+      refusedFed = false;
+      steadyOff = false;
+      steadyState = null;
+      steadyJudge = Judge();
       oneTrack = null;
       oneTrackRefused = false;
       oneTrackRetried = 0;
@@ -10992,14 +11081,14 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
         if (!alive || opening !== openings) return null;
         mediaUrl = res.url;
         viaServer = res.viaServer;
-        return addressForAudio();
+        return addressToOpen();
       }).then(function (src) {
         if (!alive || !src || opening !== openings) return;
         log.info("Tocando", mediaUrl);
         hasPlayed = false;
         videoEl.autoplay = true;
         videoEl.src = src;
-        watchOneTrack();
+        watchHelper();
         freeBackgroundMemory();
         loadSubtitles();
         readEmbedded();
@@ -11074,15 +11163,16 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
     function rememberChoice(choice) {
       if (choice.lang && choice.lang !== "und") rememberFor(SUB_CHOICES, choice);
     }
-    var AUDIO_WAIT_MS = 5e3;
+    var FILE_WAIT_MS = 8e3;
     function readFileAudio() {
       if (!fileAudioAsked) {
         var forUrl = mediaUrl;
         fileAudioAsked = read(mediaUrl).then(function (file) {
           if (!alive || forUrl !== mediaUrl) return null;
-          fileAudio = file;
+          helperFile = file;
+          fileAudio = file && file.audio.length ? file : null;
           if (!file) fileAudioAsked = null;
-          return file;
+          return fileAudio;
         });
       }
       return fileAudioAsked;
@@ -11093,35 +11183,46 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
     function openTrack(index) {
       currentAudio = index;
       oneTrack = needsOwnStream(fileAudio.audio, index) ? index : null;
-      return oneTrack === null ? mediaUrl : address(fileAudio, index);
+      return addressNow();
     }
-    function addressForAudio() {
-      if (!wantedAudio().length) return Promise.resolve(mediaUrl);
+    function maySteady() {
+      return !viaServer && !triedTranscode && !steadyOff && !steadyRefused && settings().steadyStream !== false && eligible(mediaUrl);
+    }
+    function addressNow() {
+      fed = !!helperFile && helperFile.stream && maySteady();
+      if (fed) return steadyAddress(helperFile, oneTrack);
+      return oneTrack === null ? mediaUrl : address(fileAudio, oneTrack);
+    }
+    function addressToOpen() {
+      if (!wantedAudio().length && !maySteady()) return Promise.resolve(mediaUrl);
       var patience = new Promise(function (resolve) {
-        return setTimeout(resolve, AUDIO_WAIT_MS);
+        return setTimeout(resolve, FILE_WAIT_MS);
       });
       return Promise.race([readFileAudio(), patience]).then(function () {
-        if (!fileAudio) return mediaUrl;
+        if (!fileAudio || !wantedAudio().length) return addressNow();
         autoDone.audio = true;
         var idx = fileAudio.audio.length > 1 ? pickAudio(fileAudio.audio, wantedAudio()) : -1;
-        if (idx < 0) return mediaUrl;
+        if (idx < 0) return addressNow();
         log.info("Áudio automático: faixa " + idx + " (" + fileAudio.audio[idx].lang + ")");
         return openTrack(idx);
       });
     }
-    function refuseOneTrack() {
-      log.warn("Áudio: a TV não abriu o arquivo com uma faixa só");
-      oneTrackRefused = true;
-      oneTrack = null;
-      reopenAt(whereNow(), {
-        src: mediaUrl
-      });
+    function throughHelper() {
+      return oneTrack !== null || fed;
     }
-    function watchOneTrack() {
+    function refuseHelper() {
+      log.warn("A TV não abriu o vídeo pelo ajudante" + (oneTrack !== null ? " (uma faixa de áudio)" : ""));
+      if (oneTrack !== null) oneTrackRefused = true;
+      oneTrack = null;
+      refusedFed = fed && videoEl.readyState < 1;
+      steadyOff = true;
+      reopenAt(whereNow());
+    }
+    function watchHelper() {
       clearTimeout(oneTrackTimer);
-      if (oneTrack === null) return;
+      if (!throughHelper()) return;
       oneTrackTimer = setTimeout(function () {
-        return alive && oneTrack !== null && videoEl.readyState < 1 && refuseOneTrack();
+        return alive && throughHelper() && videoEl.readyState < 3 && refuseHelper();
       }, 25e3);
     }
     function whereNow() {
@@ -11402,6 +11503,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
         }, 6e3);
       }
       hasPlayed = true;
+      if (refusedFed && !fed) steadyRefused = true;
       refreshPreload();
       showSpinner(false);
       message("");
@@ -11550,8 +11652,8 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
       var err = videoEl.error;
       log.warn("Erro de vídeo", err && err.code, mediaUrl);
       if (!alive) return;
-      if (oneTrack !== null) {
-        if (!hasPlayed || Date.now() - oneTrackRetried < 6e4) return refuseOneTrack();
+      if (throughHelper()) {
+        if (!hasPlayed || Date.now() - oneTrackRetried < 6e4) return refuseHelper();
         oneTrackRetried = Date.now();
         return reopenAt(whereNow());
       }
@@ -11736,6 +11838,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
         }
         recoveries++;
         lastRecoveryAt = Date.now();
+        if (fed && (recoveries >= 2 || starved(steadyState))) steadyOff = true;
         diag("travado-recuperando#" + recoveries);
         reopenAt(pos);
       }
@@ -11758,7 +11861,27 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
     }
     function onStall(what) {
       if (!what) return;
-      diag("sem-dados:" + what + (pcReading() ? ":pc-lendo" : ""));
+      if (!fed) return actOnStall(what);
+      var opening = openings;
+      askSteady().then(function () {
+        if (!alive || opening !== openings) return;
+        var verdict2 = steadyJudge.stall(what, steadyState);
+        if (verdict2 === "leave") {
+          log.warn("Leitura adiantada: também sem dados; voltando ao link direto");
+          steadyOff = true;
+          noteStream();
+          reopenAt(videoEl.currentTime);
+        } else actOnStall(verdict2);
+      });
+    }
+    function askSteady() {
+      var file = helperFile;
+      return steadyStatus(file, videoEl.duration).then(function (s) {
+        if (alive && file === helperFile) steadyState = s;
+      });
+    }
+    function actOnStall(what) {
+      diag("sem-dados:" + what + (pcReading() ? ":pc-lendo" : "") + (fed && steadyState ? ":adiantado=" + Math.round(steadyState.ahead / 1048576) + "MB" : ""));
       noteStream();
       if (what === "stall" && renewEvery() && renewNow(carried(), renewEvery(), "stall")) {
         renewAt(videoEl.currentTime, false);
@@ -11790,7 +11913,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
     var pausedSince = 0;
     var holdPaused = false;
     function renewEvery() {
-      if (viaServer || triedTranscode || !mediaUrl) return 0;
+      if (fed || viaServer || triedTranscode || !mediaUrl) return 0;
       return everyBytes(settings().reopenEveryGB);
     }
     function carried() {
@@ -11829,40 +11952,47 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
     }
     function noteStream() {
       var s = watch.summary(Date.now());
-      var rows = [{
+      var rows2 = [{
         label: "Stalls: " + s.stalls + (s.stalls ? " · " + Math.round(s.stalledMs / 1e3) + " s in all" : ""),
         sub: s.stalls ? "first at " + fmtTime(s.firstAt) + " · last at " + fmtTime(s.lastAt) : ""
       }];
-      if (s.stalls) rows.push({
+      if (s.stalls) rows2.push({
         label: "Reconnects: " + s.reconnects,
         sub: "PC reading the file at " + s.pcBusy + " of " + s.stalls + " stalls"
       });
-      rows.push({
+      rows2.push({
         label: "TV buffer ahead: " + (ahead.n ? Math.round(ahead.sum / ahead.n) + " s (" + Math.round(ahead.min) + "–" + Math.round(ahead.max) + ")" : "not reported")
+      });
+      if (fed || steadyState) rows(steadyState, steadyJudge.summary()).forEach(function (r) {
+        return rows2.push(r);
+      });
+      if (!fed) rows2.push({
+        label: "Read ahead: " + (steadyOff || steadyRefused ? "given up for this video" : settings().steadyStream === false ? "off" : "not in use"),
+        sub: "file read by the helper: " + status4()
       });
       var every = renewEvery();
       var perSec = rate(fileBytes(stream2), videoEl.duration);
       var ts = tally.summary();
-      rows.push({
-        label: "New connection every: " + (every ? gbText(every) + " · renewed " + ts.renewed + " times" : viaServer || triedTranscode ? "not for a stream through the PC" : "off"),
-        sub: perSec ? "this connection ~" + gbText(ts.seconds * perSec) + " · this video ~" + gbText(ts.allSeconds * perSec) : "file size unknown: can't count"
+      rows2.push({
+        label: "New connection every: " + (every ? gbText(every) + " · renewed " + ts.renewed + " times" : fed ? "not needed, the film is read ahead" : viaServer || triedTranscode ? "not for a stream through the PC" : "off"),
+        sub: fed ? "" : perSec ? "this connection ~" + gbText(ts.seconds * perSec) + " · this video ~" + gbText(ts.allSeconds * perSec) : "file size unknown: can't count"
       });
       try {
         var q = videoEl.getVideoPlaybackQuality && videoEl.getVideoPlaybackQuality();
-        if (q && q.totalVideoFrames > 0) rows.push({
+        if (q && q.totalVideoFrames > 0) rows2.push({
           label: "Frames: " + q.totalVideoFrames + " shown · " + q.droppedVideoFrames + " dropped"
         });
       } catch (e) {}
       var preload = settings2.embeddedPreload === false ? "off" : s.quiet ? "paused for this video" : preloadIndex !== null ? "on" : "no track to load";
-      rows.push({
+      rows2.push({
         label: "Audio: " + (oneTrack !== null ? "only track #" + oneTrack + ", through the helper" : currentAudio !== null && !canGiveOneTrack() ? "track #" + currentAudio + " asked of the TV" : "the file as it is"),
         sub: "file read by the helper: " + status4() + (oneTrackRefused ? " · the TV refused the one-track stream" : "")
       });
-      rows.push({
+      rows2.push({
         label: "Subtitle pre-load: " + preload
       });
-      rows.push(syncRow());
-      stream(rows);
+      rows2.push(syncRow());
+      stream(rows2);
     }
     var audioAfterReopen = null;
     function reopenAt(pos, how) {
@@ -11877,7 +12007,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
         n: renewEvery() / GB
       }));else toast(t("Reconectando ao vídeo..."));
       pendingStart = Math.max(0, pos - 1) * 1e3;
-      var src = how && how.src || videoEl.currentSrc || mediaUrl;
+      var src = how && how.src || (triedTranscode ? videoEl.currentSrc : addressNow());
       var opening = ++openings;
       clearTimeout(oneTrackTimer);
       try {
@@ -11891,7 +12021,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
         audioAfterReopen = canGiveOneTrack() ? null : currentAudio;
         videoEl.autoplay = !paused;
         videoEl.src = src;
-        watchOneTrack();
+        watchHelper();
         nativeOffDone = false;
         if (currentSub.kind === "embedded" && !currentSub.extracted) {
           var idx = currentSub.index;
@@ -11931,6 +12061,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
     function transcode() {
       triedTranscode = true;
       oneTrack = null;
+      fed = false;
       currentAudio = null;
       var base2 = baseUrl();
       var id = Math.random().toString(36).slice(2) + Date.now().toString(36);
@@ -12857,6 +12988,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
             tickSyncCheck(nowMs, now);
             if (++ticks % 20 === 0 && hasPlayed) {
               if (moving()) sampleAhead();
+              if (fed) askSteady();
               noteStream();
             }
             if (pendingEmbedded && embLoaders[pendingEmbedded.index] && embLoaders[pendingEmbedded.index].covers(now)) showExtracted(pendingEmbedded.index, true);
@@ -13266,7 +13398,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
     var alive = true;
     var session2 = null;
     var timer = null;
-    var rows = {};
+    var rows2 = {};
     var results = seenSync(ident);
     var tested = [];
     function close() {
@@ -13303,7 +13435,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
       };
     }
     function showResult(key2) {
-      var row = rows[key2];
+      var row = rows2[key2];
       if (!row) return;
       var label = syncLabel(results[key2]);
       var waiting = !session2 || !session2.done();
@@ -13313,7 +13445,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
     }
     function build(tracks3, all3) {
       clear(list2);
-      rows = {};
+      rows2 = {};
       var own = dialogueTracks(tracks3);
       var mine = own.filter(function (x) {
         return wanted.indexOf(x.lang) >= 0;
@@ -13336,7 +13468,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
         var who = (s.addon || "Addon") + " · " + langShort(canon(s.lang));
         count[who] = (count[who] || 0) + 1;
         var label = langName(s.lang) + " · " + (s.addon || "Addon") + " #" + count[who];
-        rows[key2] = option(label, "", "", function () {
+        rows2[key2] = option(label, "", "", function () {
           return play({
             kind: "addon",
             key: key2,
@@ -13829,8 +13961,8 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
       });
       var m = text.match(/(\d+(?:[.,]\d+)?)\s*(GB|MB)\b/i);
       if (m) {
-        var mb = parseFloat(m[1].replace(",", ".")) * (m[2].toUpperCase() === "GB" ? 1024 : 1);
-        var mbps = Math.round(mb * 8 / (runtimeMinutes() * 60));
+        var mb2 = parseFloat(m[1].replace(",", ".")) * (m[2].toUpperCase() === "GB" ? 1024 : 1);
+        var mbps = Math.round(mb2 * 8 / (runtimeMinutes() * 60));
         if (mbps > 0) out.push({
           t: "~" + mbps + " Mbps",
           warn: mbps > 30
@@ -14541,12 +14673,12 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
     var neRow = h("div.row", {
       "data-anchor": "30"
     });
-    var rows = h("div.rows");
+    var rows2 = h("div.rows");
     scroller.appendChild(bar);
     scroller.appendChild(heroUi.el);
     scroller.appendChild(cwRow);
     scroller.appendChild(neRow);
-    scroller.appendChild(rows);
+    scroller.appendChild(rows2);
     el.appendChild(scroller);
     var loadedBoard = false;
     var lastSync = Date.now();
@@ -14743,23 +14875,23 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
     function renderBoard() {
       loadedBoard = true;
       pending3 = [];
-      clear(rows);
-      rows.appendChild(spinnerLine(t("Carregando catálogos...")));
+      clear(rows2);
+      rows2.appendChild(spinnerLine(t("Carregando catálogos...")));
       load().then(function () {
-        clear(rows);
+        clear(rows2);
         var cats = boardCatalogs();
-        if (!cats.length) rows.appendChild(h("div.row-empty", {
+        if (!cats.length) rows2.appendChild(h("div.row-empty", {
           text: t("Nenhum catálogo. Entre na sua conta em Ajustes.")
         }));
         pending3 = cats.map(function (c) {
-          return Object.assign(buildRow(c, rows), {
+          return Object.assign(buildRow(c, rows2), {
             state: "idle"
           });
         });
         loadNearby();
       }).catch(function (e) {
-        clear(rows);
-        rows.appendChild(h("div.row-empty", {
+        clear(rows2);
+        rows2.appendChild(h("div.row-empty", {
           text: t("Erro ao carregar addons: {msg}", {
             msg: e.message
           })
@@ -14790,7 +14922,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
         stop2();
         newLoadedAt = 0;
         pending3 = [];
-        clear(rows);
+        clear(rows2);
         loadedBoard = false;
       },
       onKey: function onKey(e) {
@@ -15252,7 +15384,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
   var REPO = "ArturSenna/kai";
   var REPO_URL = "https://github.com/" + REPO;
   var VERSION = "1.2.0";
-  var BUILD = "2026-12-26T13:27:48.800Z";
+  var BUILD = "2026-12-26T14:00:04.956Z";
   var RAW = "https://raw.githubusercontent.com/" + REPO + "/main/";
   var PURGE = "https://purge.jsdelivr.net/gh/" + REPO + "/";
   var FILES = ["package.json", "dist/index.html", "dist/loader.js", "dist/app.js", "dist/app.css", "dist/remote-service.js", "dist/build.json", "dist/jassub/jassub-worker.js"];
@@ -16097,13 +16229,14 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
         auto: t("Automático"),
         off: t("Desligado")
       }[s.skipMode] || t("Automático"));
+      flag(t("Ler o vídeo adiantado"), t("A TV busca o arquivo em pedaços e troca sozinha as conexões lentas, antes de a imagem parar"), "steadyStream", s.steadyStream !== false);
       var renewGB = s.reopenEveryGB === void 0 || s.reopenEveryGB === null ? DEFAULT_GB : Number(s.reopenEveryGB);
       var gbLabel = function gbLabel(gb) {
         return gb > 0 ? t("A cada {n} GB", {
           n: gb
         }) : t("Desligado");
       };
-      choose(t("Conexão nova com o vídeo"), t("Reabre o arquivo depois de baixar tanto; evita os engasgos que surgem depois de muito tempo assistindo"), CHOICES.map(function (gb) {
+      choose(t("Conexão nova com o vídeo"), t("Reabre o arquivo depois de baixar tanto; só vale quando o vídeo não é lido adiantado"), CHOICES.map(function (gb) {
         return {
           id: gb,
           label: gbLabel(gb)
@@ -16245,8 +16378,8 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
       }), "", function () {
         return checkForUpdate();
       }));
-      var rows = body.querySelectorAll(".set-row");
-      if (keepIndex >= 0 && rows[keepIndex]) focus(rows[keepIndex]);
+      var rows2 = body.querySelectorAll(".set-row");
+      if (keepIndex >= 0 && rows2[keepIndex]) focus(rows2[keepIndex]);
     }
     render();
     return {

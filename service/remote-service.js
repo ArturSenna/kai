@@ -5,11 +5,12 @@
 // - It also fetches from the PC's Stremio server for the app (/api/relay), see relay() below.
 // - It lists a film's audio tracks (/api/tracks) and gives the TV's player the film with only the
 //   chosen one (/api/play), see filetracks.cjs.
+// - It reads the film ahead for the TV's player (/api/stream), see readahead.cjs.
 'use strict';
 
 var http = require('http');
 var os = require('os');
-// In dist/ the build puts filetracks.cjs into this file: TizenBrew loads a single service file.
+// In dist/ the build puts filetracks.cjs and readahead.cjs into this file: TizenBrew loads a single service file.
 var filetracks = typeof FILETRACKS === 'object' ? FILETRACKS : require('./filetracks.cjs');
 
 var PORT = 8095;
@@ -187,21 +188,31 @@ function relay(req, res, q) {
   res.on('close', function () { if (!finished) out.abort(); });
 }
 
+// Answers a question of the app's own page (never one from the internet open in the TV's browser).
+function toApp(req, res, status, body) {
+  var origin = req.headers.origin || '';
+  var head = { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' };
+  if (origin && isTvPage(origin)) {
+    head['Access-Control-Allow-Origin'] = origin;
+    head.Vary = 'Origin';
+  }
+  res.writeHead(status, head);
+  res.end(JSON.stringify(body));
+}
+
+// How the reading ahead of a film goes (id: from /api/tracks; secs: its length, when known).
+function streamStatus(req, res, q) {
+  if (!isLocal(req) || !isTvPage(req.headers.origin || '')) return toApp(req, res, 403, { error: 'local only' });
+  var s = filetracks.streamStatus(String(q.id || ''), parseFloat(q.secs) || 0);
+  toApp(req, res, s ? 200 : 404, s || { error: 'unknown film' });
+}
+
 // The audio tracks of the film at `u`. Unlike relay() this may ask the internet (that is where the
 // films are), so only the list of tracks comes back, never what the address answered, and the film
 // itself (/api/play) is reached only with the random id given here, from this TV.
 function listTracks(req, res, q) {
-  var origin = req.headers.origin || '';
-  var answer = function (status, body) {
-    var head = { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' };
-    if (origin && isTvPage(origin)) {
-      head['Access-Control-Allow-Origin'] = origin;
-      head.Vary = 'Origin';
-    }
-    res.writeHead(status, head);
-    res.end(JSON.stringify(body));
-  };
-  if (!isLocal(req) || !isTvPage(origin)) return answer(403, { error: 'local only' });
+  var answer = function (status, body) { toApp(req, res, status, body); };
+  if (!isLocal(req) || !isTvPage(req.headers.origin || '')) return answer(403, { error: 'local only' });
   if (req.method !== 'GET') return answer(405, { error: 'GET only' });
   filetracks.list(String(q.u || ''), req.headers['user-agent'] || '', function (err, file) {
     // An error is an answer too (a file it can't read): the app shows it in its diagnostics.
@@ -227,12 +238,17 @@ function handle(req, res) {
     if (!isLocal(req)) return send(res, 403, { error: 'local only' });
     return filetracks.play(req, res, url.pathname);
   }
+  if (url.pathname === '/api/stream') return streamStatus(req, res, q);
+  if (url.pathname.indexOf('/api/stream/') === 0) {
+    if (!isLocal(req)) return send(res, 403, { error: 'local only' });
+    return filetracks.stream(req, res, url.pathname);
+  }
   if (req.method === 'OPTIONS') return send(res, 204, '');
 
   // ---- TV side (app on the same TV only) ----
   if (url.pathname === '/api/info') {
     if (!isLocal(req)) return send(res, 403, { error: 'local only' });
-    return send(res, 200, { ip: tvIp(), port: PORT, pin: PIN, last: nextId - 1, version: 3, relay: true, audio: true });
+    return send(res, 200, { ip: tvIp(), port: PORT, pin: PIN, last: nextId - 1, version: 4, relay: true, audio: true, stream: true });
   }
   if (url.pathname === '/api/events') {
     if (!isLocal(req)) return send(res, 403, { error: 'local only' });

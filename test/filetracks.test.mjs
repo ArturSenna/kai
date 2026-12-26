@@ -150,7 +150,7 @@ test('list and play: ranges, links that redirect, a host that drops the connecti
     res.end(MKV.subarray(from, to + 1));
   });
   await new Promise((r) => host.listen(0, r));
-  const helper = http.createServer((req, res) => filetracks.play(req, res, req.url));
+  const helper = http.createServer((req, res) => (req.url.startsWith('/api/stream/') ? filetracks.stream : filetracks.play)(req, res, req.url));
   await new Promise((r) => helper.listen(0, '127.0.0.1', r));
   t.after(() => [host, helper].forEach((s) => (s.closeAllConnections(), s.close())));
   const film = `http://${lan.address}:${host.address().port}`;
@@ -171,6 +171,15 @@ test('list and play: ranges, links that redirect, a host that drops the connecti
   assert.equal(part.status, 206);
   assert.equal(part.headers.get('content-range'), `bytes 100-${MKV.length - 1}/${MKV.length}`);
   assert.ok(Buffer.from(await part.arrayBuffer()).equals(want.subarray(100)));
+  // Read ahead, the player gets the very same bytes, one audio track or all of them.
+  const minStream = filetracks.minStream;
+  filetracks.minStream = 1;
+  t.after(() => (filetracks.minStream = minStream));
+  const ahead = (track, headers) => get(`/api/stream/${file.id}/${track}/video.mkv`, headers).then((r) => r.arrayBuffer()).then((b) => Buffer.from(b));
+  assert.ok((await ahead(1)).equals(want));
+  assert.ok((await ahead('all')).equals(MKV)); // the change was made on a copy
+  assert.ok((await ahead(1, { Range: 'bytes=300-' })).equals(want.subarray(300)));
+  assert.equal((await get(`/api/stream/${file.id}/9/video.mkv`)).status, 404);
   const head = await get(path, {}, 'HEAD');
   assert.equal(head.headers.get('content-length'), String(MKV.length));
 

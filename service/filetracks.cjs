@@ -13,6 +13,8 @@
 var http = require('http');
 var https = require('https');
 var urls = require('url');
+// In dist/ the build puts readahead.cjs into the same file.
+var readahead = typeof READAHEAD === 'object' ? READAHEAD : require('./readahead.cjs');
 
 var CHUNK = 256 * 1024; // read from the file at a time while looking for the tracks
 var MAX_READ = 24 * 1024 * 1024; // gives up on a header bigger than this
@@ -378,7 +380,7 @@ function open(url, headers, cb) {
   var go = function (address, hops) {
     var target = urls.parse(address);
     if (!allowed(target)) return done(new Error('address not allowed'));
-    var opts = { hostname: target.hostname.replace(/^\[|\]$/g, ''), port: target.port || undefined, path: target.path, auth: target.auth || undefined, headers: headers };
+    var opts = { hostname: target.hostname.replace(/^\[|\]$/g, ''), port: target.port || undefined, path: target.path, auth: target.auth || undefined, headers: headers, agent: false }; // agent: a connection of its own, never one gone stale
     var req = (target.protocol === 'https:' ? https : http).get(opts, function (res) {
       req.setTimeout(0); // from here on a pause is the viewer's
       if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
@@ -406,8 +408,8 @@ function open(url, headers, cb) {
   };
 }
 
-// A reader for readTracks() over HTTP, keeping what it fetched.
-function httpReader(url, agent, onFinalUrl) {
+// A reader for readTracks() over HTTP, keeping what it fetched. onAnswer(finalUrl, response, offset, piece).
+function httpReader(url, agent, onAnswer) {
   var kept = []; // [{ from, buf, last }]
   var total = 0;
   var address = url;
@@ -433,7 +435,6 @@ function httpReader(url, agent, onFinalUrl) {
         return cb(new Error('the file host answered ' + res.statusCode));
       }
       address = finalUrl;
-      if (onFinalUrl) onFinalUrl(finalUrl);
       var parts = [];
       var got = 0;
       var answered = false;
@@ -444,6 +445,7 @@ function httpReader(url, agent, onFinalUrl) {
         var buf = Buffer.concat(parts).slice(0, want);
         total += buf.length;
         kept.push({ from: offset, buf: buf, last: buf.length < want });
+        if (onAnswer) onAnswer(finalUrl, res, offset, buf);
         cb(null, buf.slice(0, length));
       };
       res.on('data', function (d) {
@@ -465,37 +467,55 @@ function httpReader(url, agent, onFinalUrl) {
 // ---------- For the helper's server ----------
 var KEEP_FILES = 12;
 var RESOLVED_MS = 10 * 60 * 1000; // a link that redirects is asked again after this long
-var files = []; // the last ones asked for: { id, url, final, finalAt, tracks }
+var MIN_STREAM = 32 * 1024 * 1024; // smaller files (and playlists) gain nothing from reading ahead
+// The last ones asked for: { id, url, final, finalAt, tracks (null: not an MKV or MP4), why,
+// size (0: the host doesn't serve parts), type, head (the first piece of the file), agent }
+var files = [];
 
 function newId() {
   return require('crypto').randomBytes(12).toString('hex');
 }
 
-// Reads the file's audio tracks: cb(err, { id, kind, audio: [{ lang, title, codec, channels, isDefault }] })
+function streams(file) {
+  return file.size >= module.exports.minStream;
+}
+
+// Reads the file's audio tracks:
+// cb(err, { id, kind, audio: [{ lang, title, codec, channels, isDefault }], stream, error }).
+// stream: play() can read it ahead for the player. A file it can do that with but whose tracks it
+// can't read has an empty kind, and error says why.
 function list(url, agent, cb) {
   var answer = function (file) {
     cb(null, {
       id: file.id,
-      kind: file.tracks.kind,
-      audio: file.tracks.audio.map(function (tr) {
+      kind: file.tracks ? file.tracks.kind : '',
+      audio: (file.tracks ? file.tracks.audio : []).map(function (tr) {
         return { lang: tr.lang, title: tr.title, codec: tr.codec, channels: tr.channels, isDefault: tr.isDefault };
-      })
+      }),
+      stream: streams(file),
+      error: file.why || undefined
     });
   };
   for (var i = 0; i < files.length; i++) if (files[i].url === url) return answer(files[i]);
   if (!allowed(urls.parse(url))) return cb(new Error('address not allowed'));
-  var file = { id: newId(), url: url, final: '', finalAt: 0, tracks: null };
+  var file = { id: newId(), url: url, final: '', finalAt: 0, tracks: null, why: '', size: 0, type: '', head: null, agent: agent };
   var over = false;
   readTracks(
-    httpReader(url, agent, function (finalUrl) {
+    httpReader(url, agent, function (finalUrl, res, offset, piece) {
       file.final = finalUrl;
       file.finalAt = Date.now();
+      if (offset > 0 || file.head) return;
+      file.head = piece;
+      file.type = res.headers['content-type'] || '';
+      var total = /^bytes 0-\d+\/(\d+)$/.exec(res.headers['content-range'] || '');
+      file.size = total ? Number(total[1]) : 0;
     }),
     function (err, tracks) {
       if (over) return;
       over = true;
-      if (err) return cb(err);
-      file.tracks = tracks;
+      if (err && !streams(file)) return cb(err);
+      if (err) file.why = String(err.message);
+      else file.tracks = tracks;
       files.push(file);
       if (files.length > KEEP_FILES) files.shift();
       answer(file);
@@ -503,19 +523,48 @@ function list(url, agent, cb) {
   );
 }
 
-// The file with one audio track: /api/play/<id>/<track>/<any name>. For the TV's own player.
+// The file read ahead (readahead.cjs), for the TV's own player: /api/stream/<id>/<track>/<any name>.
+// track: the only audio track to leave in it, or "all" for the file as it is.
+function stream(req, res, pathname) {
+  var m = /^\/api\/stream\/([0-9a-f]+)\/(\d+|all)\//.exec(pathname) || [];
+  var file = byId(m[1]);
+  var keep = m[2] === 'all' ? -1 : parseInt(m[2], 10);
+  var refuse = function (status) {
+    res.writeHead(status, { 'Content-Length': 0 });
+    res.end();
+  };
+  if (req.method !== 'GET' && req.method !== 'HEAD') return refuse(405);
+  if (!file || !streams(file) || (keep >= 0 && !(file.tracks && file.tracks.audio[keep]))) return refuse(404);
+  if (!file.type || /^(application\/(octet-stream|force-download|x-download)|text\/)/i.test(file.type)) file.type = file.tracks && file.tracks.kind === 'mp4' ? 'video/mp4' : 'video/x-matroska';
+  var patches = keep >= 0 ? patchesFor(file.tracks, keep) : [];
+  readahead.serve(file, req, res, patches.length ? { patches: patches, end: patchesEnd(patches), apply: applyPatches } : null);
+}
+
+// How the reading ahead of a film goes, for the app. seconds: the film's length, when it knows it.
+function streamStatus(id, seconds) {
+  var file = byId(id);
+  return file ? readahead.status(file, seconds) : null;
+}
+
+function byId(id) {
+  return files.filter(function (f) { return f.id === id; })[0];
+}
+
+// The file with one audio track: /api/play/<id>/<track>/<any name>. For the TV's own player, when
+// the film comes from the home network (a torrent on the PC), where reading ahead gains nothing.
 // All of it comes through here, also the parts after the last change: Chromium refuses a video whose
 // parts come from two hosts, so a player can't be sent on to the file's own host after a seek.
 function play(req, res, pathname) {
   var m = /^\/api\/play\/([0-9a-f]+)\/(\d+)\//.exec(pathname) || [];
-  var file = files.filter(function (f) { return f.id === m[1]; })[0];
+  var file = byId(m[1]);
   var keep = parseInt(m[2], 10);
   var refuse = function (status) {
     res.writeHead(status, { 'Content-Length': 0 });
     res.end();
   };
   if (req.method !== 'GET' && req.method !== 'HEAD') return refuse(405);
-  if (!file || !file.tracks.audio[keep]) return refuse(404);
+  if (!file || !file.tracks || !file.tracks.audio[keep]) return refuse(404);
+  req.socket.setTimeout(0); // older Node.js hangs up after 2 quiet minutes: a paused film
   var patches = patchesFor(file.tracks, keep);
   var headers = { Accept: '*/*' };
   if (req.headers.range) headers.Range = req.headers.range;
@@ -544,7 +593,8 @@ function play(req, res, pathname) {
   };
 
   var pass = function (up) {
-    var head = { 'Content-Type': up.headers['content-type'] || (file.tracks.kind === 'mp4' ? 'video/mp4' : 'video/x-matroska') };
+    // no-store: or the TV's browser saves the film in its disk cache as it plays.
+    var head = { 'Content-Type': up.headers['content-type'] || (file.tracks.kind === 'mp4' ? 'video/mp4' : 'video/x-matroska'), 'Cache-Control': 'no-store' };
     ['content-length', 'content-range', 'accept-ranges', 'etag', 'last-modified'].forEach(function (h) {
       if (up.headers[h]) head[h] = up.headers[h];
     });
@@ -582,4 +632,6 @@ function play(req, res, pathname) {
   start(fresh ? file.final : file.url, fresh);
 }
 
-module.exports = { readTracks: readTracks, patchesFor: patchesFor, applyPatches: applyPatches, patchesEnd: patchesEnd, allowed: allowed, list: list, play: play };
+readahead.use(open);
+
+module.exports = { minStream: MIN_STREAM, readTracks: readTracks, patchesFor: patchesFor, applyPatches: applyPatches, patchesEnd: patchesEnd, allowed: allowed, list: list, play: play, stream: stream, streamStatus: streamStatus };

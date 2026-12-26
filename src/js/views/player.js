@@ -27,12 +27,16 @@ import * as synccheck from '../lib/synccheck.js';
 import * as audiodecode from '../lib/audiodecode.js';
 import * as pcread from '../lib/pcread.js';
 import * as fileaudio from '../lib/fileaudio.js';
+import * as steady from '../lib/steady.js';
 import { fileIdent as identOf } from '../lib/sourcesubs.js';
 import * as filememory from '../lib/filememory.js';
 import { langName, signed, syncLabel } from '../lib/sublabels.js';
 
 const HIDE_MS = 5000;
 const SAVE_MS = 15000;
+// The TV refused the read-ahead stream of a film whose plain link then played: not tried again until the
+// app is opened again.
+let steadyRefused = false;
 
 // opts: { meta, video, stream, streams, startTime, isSeries, fallbacks, subtitle }
 // subtitle: picked in the source list's sync test before playing, null for the automatic pick:
@@ -113,6 +117,12 @@ function PlayerView(opts) {
   let triedTranscode = false;
   let fileAudio = null; // the file's audio tracks, read by the TV's helper (lib/fileaudio.js)
   let fileAudioAsked = null;
+  let helperFile = null; // the film as the helper knows it, also when its tracks can't be read
+  let fed = false; // the TV was given the film read ahead by the helper (lib/steady.js)
+  let refusedFed = false; // the TV refused it for this video
+  let steadyOff = false; // ...which is not to be used (any more) for this video
+  let steadyState = null; // the helper's last word on how that goes
+  let steadyJudge = steady.Judge();
   let oneTrack = null; // the only audio track in the stream the TV was given; null = the file as it is
   let oneTrackRefused = false; // the TV wouldn't play such a stream of this file
   let oneTrackTimer = null;
@@ -149,6 +159,12 @@ function PlayerView(opts) {
     currentAudio = null;
     fileAudio = null;
     fileAudioAsked = null;
+    helperFile = null;
+    fed = false;
+    refusedFed = false;
+    steadyOff = false;
+    steadyState = null;
+    steadyJudge = steady.Judge();
     oneTrack = null;
     oneTrackRefused = false;
     oneTrackRetried = 0;
@@ -181,7 +197,7 @@ function PlayerView(opts) {
         if (!alive || opening !== openings) return null;
         mediaUrl = res.url;
         viaServer = res.viaServer;
-        return addressForAudio();
+        return addressToOpen();
       })
       .then((src) => {
         if (!alive || !src || opening !== openings) return;
@@ -191,7 +207,7 @@ function PlayerView(opts) {
         hasPlayed = false;
         videoEl.autoplay = true;
         videoEl.src = src;
-        watchOneTrack();
+        watchHelper();
         freeBackgroundMemory();
         loadSubtitles();
         readEmbedded();
@@ -287,16 +303,17 @@ function PlayerView(opts) {
   // first one. So the helper on the TV reads the tracks from the file, and to change the TV is
   // given the file with only the wanted track in it (lib/fileaudio.js). The TV's own switch is what
   // is left when the helper can't: an older copy of it, or a stream that isn't an MKV or MP4.
-  const AUDIO_WAIT_MS = 5000; // how long the start of a video waits for the file's track list
+  const FILE_WAIT_MS = 8000; // how long the start of a video waits for the helper to read the file's header
 
   function readFileAudio() {
     if (!fileAudioAsked) {
       const forUrl = mediaUrl;
       fileAudioAsked = fileaudio.read(mediaUrl).then((file) => {
         if (!alive || forUrl !== mediaUrl) return null;
-        fileAudio = file;
+        helperFile = file;
+        fileAudio = file && file.audio.length ? file : null;
         if (!file) fileAudioAsked = null; // the helper may only be starting: asked again next time
-        return file;
+        return fileAudio;
       });
     }
     return fileAudioAsked;
@@ -310,36 +327,58 @@ function PlayerView(opts) {
   function openTrack(index) {
     currentAudio = index;
     oneTrack = trackselect.needsOwnStream(fileAudio.audio, index) ? index : null;
-    return oneTrack === null ? mediaUrl : fileaudio.address(fileAudio, index);
+    return addressNow();
   }
 
-  // Before a video opens: with a language to look for, the file's tracks are read first, so it
-  // starts in that language instead of changing to it.
-  function addressForAudio() {
-    if (!wantedAudio().length) return Promise.resolve(mediaUrl);
-    const patience = new Promise((resolve) => setTimeout(resolve, AUDIO_WAIT_MS));
+  // Not for what comes through the PC: that is on the home network already, and a torrent downloads
+  // in the order it is read.
+  function maySteady() {
+    return !viaServer && !triedTranscode && !steadyOff && !steadyRefused && store.settings().steadyStream !== false && steady.eligible(mediaUrl);
+  }
+
+  // The address that plays the film as it is wanted now: read ahead when the helper can, with the
+  // audio track picked.
+  function addressNow() {
+    fed = !!helperFile && helperFile.stream && maySteady();
+    if (fed) return fileaudio.steadyAddress(helperFile, oneTrack);
+    return oneTrack === null ? mediaUrl : fileaudio.address(fileAudio, oneTrack);
+  }
+
+  // Before a video opens, the helper reads the start of the file: to read it ahead, and, with a
+  // language to look for, so that it starts in that language instead of changing to it.
+  function addressToOpen() {
+    if (!wantedAudio().length && !maySteady()) return Promise.resolve(mediaUrl);
+    const patience = new Promise((resolve) => setTimeout(resolve, FILE_WAIT_MS));
     return Promise.race([readFileAudio(), patience]).then(() => {
-      if (!fileAudio) return mediaUrl;
+      if (!fileAudio || !wantedAudio().length) return addressNow();
       autoDone.audio = true;
       const idx = fileAudio.audio.length > 1 ? trackselect.pickAudio(fileAudio.audio, wantedAudio()) : -1;
-      if (idx < 0) return mediaUrl;
+      if (idx < 0) return addressNow();
       log.info('Áudio automático: faixa ' + idx + ' (' + fileAudio.audio[idx].lang + ')');
       return openTrack(idx);
     });
   }
 
-  // The stream with one track didn't open: the file as it is, and the TV's own switch.
-  function refuseOneTrack() {
-    log.warn('Áudio: a TV não abriu o arquivo com uma faixa só');
-    oneTrackRefused = true;
-    oneTrack = null;
-    reopenAt(whereNow(), { src: mediaUrl });
+  // The TV plays what the helper gives it, not the link itself.
+  function throughHelper() {
+    return oneTrack !== null || fed;
   }
 
-  function watchOneTrack() {
+  // The helper's stream didn't open, or brought nothing to play: the plain link, and the TV's own
+  // switch for the audio.
+  function refuseHelper() {
+    log.warn('A TV não abriu o vídeo pelo ajudante' + (oneTrack !== null ? ' (uma faixa de áudio)' : ''));
+    if (oneTrack !== null) oneTrackRefused = true;
+    oneTrack = null;
+    refusedFed = fed && videoEl.readyState < 1; // not even the header: it isn't the host being slow
+    steadyOff = true;
+    reopenAt(whereNow());
+  }
+
+  function watchHelper() {
     clearTimeout(oneTrackTimer);
-    if (oneTrack === null) return;
-    oneTrackTimer = setTimeout(() => alive && oneTrack !== null && videoEl.readyState < 1 && refuseOneTrack(), 25000);
+    if (!throughHelper()) return;
+    oneTrackTimer = setTimeout(() => alive && throughHelper() && videoEl.readyState < 3 && refuseHelper(), 25000);
   }
 
   // The position to come back to, also while a reopen is still on its way there.
@@ -606,6 +645,7 @@ function PlayerView(opts) {
       setTimeout(() => alive && probe.media(videoEl), 6000);
     }
     hasPlayed = true;
+    if (refusedFed && !fed) steadyRefused = true; // the plain link plays: it was the helper's stream the TV didn't want
     refreshPreload(); // the TV's own connection is up: the PC may start reading too
     showSpinner(false);
     message('');
@@ -760,9 +800,9 @@ function PlayerView(opts) {
     const err = videoEl.error;
     log.warn('Erro de vídeo', err && err.code, mediaUrl);
     if (!alive) return;
-    if (oneTrack !== null) {
+    if (throughHelper()) {
       // It was playing: the connection broke, so the same stream once more. Else the TV won't have it.
-      if (!hasPlayed || Date.now() - oneTrackRetried < 60000) return refuseOneTrack();
+      if (!hasPlayed || Date.now() - oneTrackRetried < 60000) return refuseHelper();
       oneTrackRetried = Date.now();
       return reopenAt(whereNow());
     }
@@ -964,6 +1004,8 @@ function PlayerView(opts) {
       }
       recoveries++;
       lastRecoveryAt = Date.now();
+      // The helper has nothing either after all this time, or opening it again didn't do it: the plain link.
+      if (fed && (recoveries >= 2 || steady.starved(steadyState))) steadyOff = true;
       diag('travado-recuperando#' + recoveries);
       reopenAt(pos);
     }
@@ -986,7 +1028,29 @@ function PlayerView(opts) {
 
   function onStall(what) {
     if (!what) return;
-    diag('sem-dados:' + what + (pcReading() ? ':pc-lendo' : ''));
+    if (!fed) return actOnStall(what);
+    const opening = openings;
+    askSteady().then(() => {
+      if (!alive || opening !== openings) return;
+      const verdict = steadyJudge.stall(what, steadyState);
+      if (verdict === 'leave') {
+        log.warn('Leitura adiantada: também sem dados; voltando ao link direto');
+        steadyOff = true;
+        noteStream();
+        reopenAt(videoEl.currentTime);
+      } else actOnStall(verdict);
+    });
+  }
+
+  function askSteady() {
+    const file = helperFile;
+    return fileaudio.steadyStatus(file, videoEl.duration).then((s) => {
+      if (alive && file === helperFile) steadyState = s;
+    });
+  }
+
+  function actOnStall(what) {
+    diag('sem-dados:' + what + (pcReading() ? ':pc-lendo' : '') + (fed && steadyState ? ':adiantado=' + Math.round(steadyState.ahead / 1048576) + 'MB' : ''));
     noteStream();
     // This connection has already carried half its share of the file (lib/streamrenew.js): the
     // video is waiting anyway, so a new connection now costs nothing extra.
@@ -1028,9 +1092,10 @@ function PlayerView(opts) {
   let holdPaused = false; // the reopen under way was made during a pause: don't start playing
 
   // Bytes per connection before a new one, or 0: off, or not a direct link the TV fetches itself
-  // (a torrent or a conversion through the PC gains nothing from a new connection).
+  // (a torrent or a conversion through the PC gains nothing from a new connection, and the helper
+  // reading ahead opens new ones all the time).
   function renewEvery() {
-    if (viaServer || triedTranscode || !mediaUrl) return 0;
+    if (fed || viaServer || triedTranscode || !mediaUrl) return 0;
     return renew.everyBytes(store.settings().reopenEveryGB);
   }
 
@@ -1090,12 +1155,14 @@ function PlayerView(opts) {
     ];
     if (s.stalls) rows.push({ label: 'Reconnects: ' + s.reconnects, sub: 'PC reading the file at ' + s.pcBusy + ' of ' + s.stalls + ' stalls' });
     rows.push({ label: 'TV buffer ahead: ' + (ahead.n ? Math.round(ahead.sum / ahead.n) + ' s (' + Math.round(ahead.min) + '–' + Math.round(ahead.max) + ')' : 'not reported') });
+    if (fed || steadyState) steady.rows(steadyState, steadyJudge.summary()).forEach((r) => rows.push(r));
+    if (!fed) rows.push({ label: 'Read ahead: ' + (steadyOff || steadyRefused ? 'given up for this video' : store.settings().steadyStream === false ? 'off' : 'not in use'), sub: 'file read by the helper: ' + fileaudio.status() });
     const every = renewEvery();
     const perSec = renew.rate(renew.fileBytes(stream), videoEl.duration);
     const ts = tally.summary();
     rows.push({
-      label: 'New connection every: ' + (every ? gbText(every) + ' · renewed ' + ts.renewed + ' times' : viaServer || triedTranscode ? 'not for a stream through the PC' : 'off'),
-      sub: perSec ? 'this connection ~' + gbText(ts.seconds * perSec) + ' · this video ~' + gbText(ts.allSeconds * perSec) : 'file size unknown: can\'t count',
+      label: 'New connection every: ' + (every ? gbText(every) + ' · renewed ' + ts.renewed + ' times' : fed ? 'not needed, the film is read ahead' : viaServer || triedTranscode ? 'not for a stream through the PC' : 'off'),
+      sub: fed ? '' : perSec ? 'this connection ~' + gbText(ts.seconds * perSec) + ' · this video ~' + gbText(ts.allSeconds * perSec) : 'file size unknown: can\'t count',
     });
     // A picture that freezes while the clock runs on isn't a stall the app can see: the TV's frame
     // counts may show it.
@@ -1131,7 +1198,7 @@ function PlayerView(opts) {
     else if (planned) toast(t('Abrindo uma conexão nova com o vídeo (a cada {n} GB)...', { n: renewEvery() / renew.GB }));
     else toast(t('Reconectando ao vídeo...'));
     pendingStart = Math.max(0, pos - 1) * 1000;
-    const src = (how && how.src) || videoEl.currentSrc || mediaUrl;
+    const src = (how && how.src) || (triedTranscode ? videoEl.currentSrc : addressNow());
     const opening = ++openings;
     clearTimeout(oneTrackTimer);
     try {
@@ -1148,7 +1215,7 @@ function PlayerView(opts) {
       audioAfterReopen = canGiveOneTrack() ? null : currentAudio; // else the address itself has the track
       videoEl.autoplay = !paused;
       videoEl.src = src;
-      watchOneTrack();
+      watchHelper();
       nativeOffDone = false;
       // Legenda embutida nativa precisa ser reaplicada no novo mediaId.
       if (currentSub.kind === 'embedded' && !currentSub.extracted) {
@@ -1179,6 +1246,7 @@ function PlayerView(opts) {
   function transcode() {
     triedTranscode = true;
     oneTrack = null;
+    fed = false;
     currentAudio = null;
     const base = server.baseUrl();
     const id = Math.random().toString(36).slice(2) + Date.now().toString(36);
@@ -2040,6 +2108,7 @@ function PlayerView(opts) {
           tickSyncCheck(nowMs, now);
           if (++ticks % 20 === 0 && hasPlayed) {
             if (moving()) sampleAhead();
+            if (fed) askSteady();
             noteStream();
           }
           if (pendingEmbedded && embLoaders[pendingEmbedded.index] && embLoaders[pendingEmbedded.index].covers(now)) showExtracted(pendingEmbedded.index, true);

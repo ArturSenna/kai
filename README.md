@@ -30,9 +30,14 @@ features to Tizen, fully controlled with the Samsung remote.
 >   with a few minutes of its sound when it has none. The Subtitles menu marks the ones that are
 >   in sync and the ones that aren't; one that is off by a fixed amount is shifted by itself, and a
 >   subtitle the app picked gives way to one that fits (Settings → Test subtitle timing).
-> - **A stream that stops keeping up** (the video stalling every few seconds) is reopened where it
->   was, and the PC stops reading the file for subtitles while the TV is short of data. Settings →
->   Playback diagnostics shows how often the last video stalled.
+> - **Films read ahead on the TV**: file hosts slow down or drop a connection that stays open for a
+>   whole film. The app's helper on the TV fetches the film in pieces over short connections, replaces
+>   the slow ones before the picture stops, and keeps up to 48 MB in memory (less on a TV that is short
+>   of it); the film no longer goes through the TV browser's disk cache. For direct links; can be
+>   turned off in Settings → Player → Read the video ahead. After updating, restart the TV once.
+> - **A stream that still stops keeping up** is reopened where it was, and the PC stops reading the
+>   file for subtitles while the TV is short of data. Settings → Playback diagnostics shows how often
+>   the last video stalled, and whether the TV's player or the file host was behind it.
 
 > **Unofficial.** Not affiliated with Stremio, Stremio Kai or Samsung. The app hosts no
 > content: it only shows what the add-ons on **your** Stremio account provide.

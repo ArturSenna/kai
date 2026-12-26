@@ -107,13 +107,14 @@ async function emit(result) {
     }
   }
   console.log(`[build] dist/app.js ${(code.length / 1024).toFixed(0)} KB (repository: ${REPO})`);
-  // Phone remote: the TizenBrew service (Node 4 on the TV) with the phone page and the audio track
-  // reader (service/filetracks.cjs) built in.
+  // Phone remote: the TizenBrew service (Node 4 on the TV) with the phone page, the audio track
+  // reader (service/filetracks.cjs) and the read-ahead (service/readahead.cjs) built in.
   const page = fs.readFileSync(path.join(src, 'remote', 'remote.html'), 'utf8');
   const service = fs.readFileSync(path.join(root, 'service', 'remote-service.js'), 'utf8');
   const filetracks = fs.readFileSync(path.join(root, 'service', 'filetracks.cjs'), 'utf8');
-  const inlined = 'var FILETRACKS = (function () {\nvar module = { exports: {} };\n(function (module) {\n' + filetracks + '\n})(module);\nreturn module.exports;\n})();\n';
-  fs.writeFileSync(path.join(dist, 'remote-service.js'), 'var REMOTE_PAGE = ' + JSON.stringify(page) + ';\n' + inlined + service);
+  const readahead = fs.readFileSync(path.join(root, 'service', 'readahead.cjs'), 'utf8');
+  const inline = (name, code) => 'var ' + name + ' = (function () {\nvar module = { exports: {} };\n(function (module) {\n' + code + '\n})(module);\nreturn module.exports;\n})();\n';
+  fs.writeFileSync(path.join(dist, 'remote-service.js'), 'var REMOTE_PAGE = ' + JSON.stringify(page) + ';\n' + inline('READAHEAD', readahead) + inline('FILETRACKS', filetracks) + service);
   console.log('[build] dist/remote-service.js (phone remote service)');
   fs.writeFileSync(path.join(dist, 'build.json'), JSON.stringify({ build: BUILD, version: APP_VERSION }) + '\n');
 }

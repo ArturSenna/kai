@@ -493,12 +493,14 @@ export function SettingsView() {
       s.skipMode,
       { prompt: t('Mostrar botão'), auto: t('Automático'), off: t('Desligado') }[s.skipMode] || t('Automático')
     );
+    // lib/steady.js: the helper on the TV fetches the film and hands it to the player.
+    flag(t('Ler o vídeo adiantado'), t('A TV busca o arquivo em pedaços e troca sozinha as conexões lentas, antes de a imagem parar'), 'steadyStream', s.steadyStream !== false);
     // lib/streamrenew.js: a new connection to the file every so many GB the TV has fetched.
     const renewGB = s.reopenEveryGB === undefined || s.reopenEveryGB === null ? renew.DEFAULT_GB : Number(s.reopenEveryGB);
     const gbLabel = (gb) => (gb > 0 ? t('A cada {n} GB', { n: gb }) : t('Desligado'));
     choose(
       t('Conexão nova com o vídeo'),
-      t('Reabre o arquivo depois de baixar tanto; evita os engasgos que surgem depois de muito tempo assistindo'),
+      t('Reabre o arquivo depois de baixar tanto; só vale quando o vídeo não é lido adiantado'),
       renew.CHOICES.map((gb) => ({ id: gb, label: gbLabel(gb) })),
       'reopenEveryGB',
       renewGB,
