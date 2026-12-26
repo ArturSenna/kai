@@ -527,6 +527,8 @@ export function SettingsView() {
     };
     keyRow(t('Chave TMDB'), t('Descrições em árabe, perfis de atores, calendário de filmes, logos e elenco com fotos (grátis em themoviedb.org)'), 'tmdbKey', 'API key (v3)');
     keyRow(t('Chave MDBList'), t('Notas do Rotten Tomatoes, Metacritic, Trakt e Letterboxd (grátis em mdblist.com)'), 'mdblistKey', 'API key');
+    flag(t('Notas do Ratings Aggregator'), t('TMDB, Rotten Tomatoes e idade indicada, nos destaques e nos detalhes; o serviço recebe o código de cada título'), 'ratingsAddon', s.ratingsAddon !== false);
+    flag(t('Selo "Nos cinemas"'), t('Filmes em cartaz que ainda não saíram em streaming; mais exato com a chave TMDB'), 'theaterTag', s.theaterTag !== false);
 
     body.appendChild(h('div.set-section', { text: t('Addons') }));
     const list = addons.list();

@@ -7,6 +7,8 @@ import { t } from '../lib/i18n.js';
 
 export const CINEMETA = 'https://v3-cinemeta.strem.io/manifest.json';
 export const OPENSUBTITLES = 'https://opensubtitles-v3.strem.io/manifest.json';
+// Answers as if ratings were sources: they are shown as ratings (api/extras.js), not in the source list.
+export const RATINGS_ID = 'community.ratings.aggregator';
 
 let addons = null; // [{ transportUrl, manifest, base }]
 
@@ -72,7 +74,7 @@ function resourceMatch(addon, resource, type, id) {
 }
 
 export function withResource(resource, type, id) {
-  return list().filter((a) => resourceMatch(a, resource, type, id));
+  return list().filter((a) => resourceMatch(a, resource, type, id) && !(resource === 'stream' && a.manifest.id === RATINGS_ID));
 }
 
 function url(addon, resource, type, id, extra) {

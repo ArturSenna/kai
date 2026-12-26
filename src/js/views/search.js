@@ -72,7 +72,7 @@ export function SearchView() {
           .then((metas) => {
             if (my !== token || !metas.length) return;
             found++;
-            metas.slice(0, 30).forEach((m) => track.appendChild(card(m, { onSelect: () => openDetails(m.type || entry.catalog.type, m.id) })));
+            metas.slice(0, 30).forEach((m) => track.appendChild(card(m, { type: entry.catalog.type, onSelect: () => openDetails(m.type || entry.catalog.type, m.id) })));
             results.appendChild(row);
             loadVisibleImages(row);
           })

@@ -36,6 +36,8 @@ function fromMeta(m) {
     genres: m.genres || m.genre || [],
     rating: m.imdbRating || '',
     runtime: m.runtime || '',
+    released: m.released || '',
+    moviedb_id: m.moviedb_id,
     background: m.background || background(m.id || m.imdb_id),
     logo: m.logo || logo(m.id || m.imdb_id),
     poster: m.poster,

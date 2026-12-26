@@ -55,7 +55,7 @@ export function LibraryView() {
       grid.appendChild(h('div.hint', { text: stremio.isLoggedIn() ? t('Sua biblioteca está vazia.') : t('Entre na sua conta em Ajustes para ver a biblioteca.') }));
       return;
     }
-    items.forEach((it) => grid.appendChild(card({ name: it.name, poster: it.poster }, { onSelect: () => openDetails(it.type, it._id) })));
+    items.forEach((it) => grid.appendChild(card({ id: it._id, type: it.type, name: it.name, poster: it.poster, added: it._ctime }, { onSelect: () => openDetails(it.type, it._id) })));
     loadVisibleImages(el, 400);
   }
 

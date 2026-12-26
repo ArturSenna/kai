@@ -64,6 +64,11 @@ export const EN_EXTRA = {
   'a TV não toca este formato': "the TV can't play this format",
   'Se o som não mudar, reinicie a TV (segure o botão de ligar) e abra o app de novo.': "If the sound doesn't change, restart the TV (hold the power button) and open the app again.",
   'Abrindo uma conexão nova com o vídeo (a cada {n} GB)...': 'Opening a new connection to the video (every {n} GB)...',
+  'Nos cinemas': 'In Theaters',
+  'Notas do Ratings Aggregator': 'Ratings Aggregator ratings',
+  'TMDB, Rotten Tomatoes e idade indicada, nos destaques e nos detalhes; o serviço recebe o código de cada título': 'TMDB, Rotten Tomatoes and age rating, on the banner and details; the service is sent the code of each title',
+  'Selo "Nos cinemas"': '"In Theaters" tag',
+  'Filmes em cartaz que ainda não saíram em streaming; mais exato com a chave TMDB': 'Films in cinemas that are not out on streaming yet; more exact with a TMDB key',
 };
 
 export const AR_EXTRA = {
@@ -130,4 +135,9 @@ export const AR_EXTRA = {
   'a TV não toca este formato': 'التلفاز لا يشغّل هذه الصيغة',
   'Se o som não mudar, reinicie a TV (segure o botão de ligar) e abra o app de novo.': 'إذا لم يتغيّر الصوت، أعد تشغيل التلفاز (اضغط مطولًا على زر التشغيل) وافتح التطبيق مجددًا.',
   'Abrindo uma conexão nova com o vídeo (a cada {n} GB)...': 'جارٍ فتح اتصال جديد بالفيديو (كل {n} غيغابايت)...',
+  'Nos cinemas': 'في السينما',
+  'Notas do Ratings Aggregator': 'تقييمات Ratings Aggregator',
+  'TMDB, Rotten Tomatoes e idade indicada, nos destaques e nos detalhes; o serviço recebe o código de cada título': 'TMDB وRotten Tomatoes والعمر المناسب، في الواجهة وصفحة التفاصيل؛ تتلقى الخدمة رمز كل عنوان',
+  'Selo "Nos cinemas"': 'علامة "في السينما"',
+  'Filmes em cartaz que ainda não saíram em streaming; mais exato com a chave TMDB': 'أفلام تُعرض في السينما ولم تصدر على منصات البث بعد؛ أدق مع مفتاح TMDB',
 };

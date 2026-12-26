@@ -1527,6 +1527,46 @@ function listTracks(req, res, q) {
   });
 }
 
+// The films out on streaming, for rent or on disc lately (the app's "In Theaters" mark leaves them
+// out). MDBList's site doesn't answer web pages, so it is asked from here. One fixed address, and
+// only the ids come back: this is no way out to the internet for whoever calls.
+var DIGITAL = { hostname: 'mdblist.com', path: '/lists/snoak/latest-movies-digital-release/json' };
+var DIGITAL_KEEP_MS = 6 * 3600000;
+var DIGITAL_MAX = 2000000; // bytes
+var digital = null;
+var digitalAt = 0;
+
+function digitalList(req, res) {
+  if (!isLocal(req) || !isTvPage(req.headers.origin || '')) return toApp(req, res, 403, { error: 'local only' });
+  if (digital && Date.now() - digitalAt < DIGITAL_KEEP_MS) return toApp(req, res, 200, digital);
+  var done = false;
+  var end = function (status, body) {
+    if (done) return;
+    done = true;
+    toApp(req, res, status, body);
+  };
+  var out = require('https').get({ hostname: DIGITAL.hostname, path: DIGITAL.path, headers: { Accept: 'application/json' }, agent: false }, function (up) {
+    var text = '';
+    up.setEncoding('utf8');
+    up.on('data', function (d) {
+      text += d;
+      if (text.length > DIGITAL_MAX) out.abort();
+    });
+    up.on('aborted', function () { end(502, { error: 'no answer' }); });
+    up.on('end', function () {
+      try {
+        digital = JSON.parse(text).map(function (x) { return { id: x.id, imdb_id: x.imdb_id }; });
+        digitalAt = Date.now();
+        end(200, digital);
+      } catch (e) {
+        end(502, { error: 'unreadable answer (' + up.statusCode + ')' });
+      }
+    });
+  });
+  out.setTimeout(12000, function () { out.abort(); });
+  out.on('error', function () { end(502, { error: 'no answer' }); });
+}
+
 var server = http.createServer(function (req, res) {
   try {
     handle(req, res);
@@ -1541,6 +1581,7 @@ function handle(req, res) {
 
   if (url.pathname === '/api/relay') return relay(req, res, q);
   if (url.pathname === '/api/tracks') return listTracks(req, res, q);
+  if (url.pathname === '/api/digital') return digitalList(req, res);
   if (url.pathname.indexOf('/api/play/') === 0) {
     if (!isLocal(req)) return send(res, 403, { error: 'local only' });
     return filetracks.play(req, res, url.pathname);
@@ -1555,7 +1596,7 @@ function handle(req, res) {
   // ---- TV side (app on the same TV only) ----
   if (url.pathname === '/api/info') {
     if (!isLocal(req)) return send(res, 403, { error: 'local only' });
-    return send(res, 200, { ip: tvIp(), port: PORT, pin: PIN, last: nextId - 1, version: 5, relay: true, audio: true, stream: true, order: true });
+    return send(res, 200, { ip: tvIp(), port: PORT, pin: PIN, last: nextId - 1, version: 6, relay: true, audio: true, stream: true, order: true });
   }
   if (url.pathname === '/api/events') {
     if (!isLocal(req)) return send(res, 403, { error: 'local only' });

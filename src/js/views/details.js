@@ -6,13 +6,14 @@ import * as stremio from '../api/stremio.js';
 import * as store from '../lib/store.js';
 import * as server from '../api/server.js';
 import * as hero from '../api/hero.js';
-import { toast, spinnerLine, menu, fmtTime } from '../ui.js';
+import { toast, spinnerLine, menu, fmtTime, fillRatings, theatersPill } from '../ui.js';
 import * as router from '../router.js';
 import { openPlayer } from './player.js';
 import { PersonView } from './person.js';
 import * as watched from '../lib/watched.js';
 import { trailerIds, openTrailer } from './trailer.js';
 import * as extras from '../api/extras.js';
+import * as theaters from '../api/theaters.js';
 import { smallThumb } from '../lib/img.js';
 import { isAnime } from '../api/skip.js';
 import { t, epLabel } from '../lib/i18n.js';
@@ -107,7 +108,7 @@ function DetailsView(type, id, opts) {
     }
     const metaLine = h('div.details-meta', { text: parts.join('  ·  ') });
     const ratingsEl = h('div.ratings');
-    renderRatings(ratingsEl, meta.imdbRating ? [{ cls: 'imdb', label: 'IMDb', value: String(meta.imdbRating) }] : []);
+    theaters.mark(meta, () => metaLine.insertBefore(theatersPill(), metaLine.firstChild));
     const genres = h(
       'div.details-genres',
       null,
@@ -145,17 +146,13 @@ function DetailsView(type, id, opts) {
   }
 
   function renderRatings(el, list) {
-    clear(el);
-    list.forEach((r) => el.appendChild(h('span.rating', { cls: r.cls }, [h('b', { text: r.label }), r.value])));
+    fillRatings(el, list);
     el.style.display = list.length ? '' : 'none';
   }
 
-  // Notas extras e dados em PT-BR (TMDB/MDBList opcionais, AniList sem chave).
+  // Notas extras e dados em PT-BR (Ratings Aggregator e AniList sem chave; TMDB/MDBList opcionais).
   function loadExtras(ui) {
-    extras
-      .ratings(meta, isAnime(meta))
-      .then((list) => alive && renderRatings(ui.ratingsEl, list))
-      .catch(() => {});
+    extras.ratings(meta, isAnime(meta), (list) => alive && renderRatings(ui.ratingsEl, list));
     if (!extras.hasTmdb()) return;
     extras
       .localized(meta)

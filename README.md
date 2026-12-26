@@ -48,7 +48,7 @@ features to Tizen, fully controlled with the Samsung remote.
 ## Features
 
 ### A home screen built for the TV
-Rotating hero banner with the title's logo, rating, runtime and genres, and **Watch** /
+Rotating hero banner with the title's logo, ratings, runtime and genres, and **Watch** /
 **Details** one press away. Below it, every catalog from your Stremio add-ons as a row.
 
 ### See all, without dead ends
@@ -162,8 +162,13 @@ Purple, gold, teal, red, blue or green: **Settings → Colour theme** recolours 
 - **In-app updater.** Settings shows the installed and newest version; one press updates.
 - **Your Stremio account.** Sign in with a code (on your phone at link.stremio.com) or by email.
   Add-ons, library and "Continue watching" come from your account, and progress syncs back.
-- **Ratings.** IMDb out of the box; Rotten Tomatoes, Metacritic, Letterboxd and Trakt with a
-  free [MDBList](https://mdblist.com) API key (Settings).
+- **Ratings.** IMDb, TMDB, Rotten Tomatoes and an age rating on the banner and on every title's
+  page, from the [Ratings Aggregator](https://stremio-addons.net/addons/ratings-aggregator) add-on:
+  nothing to install, and it can be switched off in Settings. Metacritic, Letterboxd and Trakt too
+  with a free [MDBList](https://mdblist.com) API key (Settings).
+- **In Theaters.** A tag on posters, the banner and the details of films that are in cinemas and
+  not out on streaming yet. Release dates come from TMDB when a key is set in Settings; without
+  one, from Cinemeta and MDBList's public list of new digital releases.
 - **Smart source list.** Direct (debrid) links first, filter by add-on, and 4K, HDR,
   Dolby Vision and REMUX tags.
 - **Player.** Uses the TV's hardware player (H.264, HEVC, HDR10), skips intros and outros

@@ -59,7 +59,7 @@ export function PersonView(personId, name) {
       p.credits.forEach((c) => {
         grid.appendChild(
           card(
-            { name: c.name, poster: c.poster },
+            { id: 'tmdb:' + c.tmdb, type: c.type, name: c.name, poster: c.poster, released: c.date },
             {
               title: c.name + (c.year ? ' (' + c.year + ')' : ''),
               onSelect: () => {

@@ -4,6 +4,9 @@
 import { getJSON, postJSON, cachedJSON } from '../lib/http.js';
 import * as store from '../lib/store.js';
 import { getJSONViaProxy } from './server.js';
+import * as addons from './addons.js';
+import { merge, parse } from '../lib/scores.js';
+import { Shelf } from '../lib/shelf.js';
 import { t, apiLang, current } from '../lib/i18n.js';
 
 const TMDB = 'https://api.themoviedb.org/3/';
@@ -48,6 +51,18 @@ export function digitalReleases(ymd, region) {
       score: m.vote_average ? Math.round(m.vote_average * 10) : 0,
     }))
   );
+}
+
+// A film's release dates country by country (lib/theaters.js), or null when TMDB doesn't know it.
+// Not through the shared answer cache: a screenful of posters would push everything else out of it.
+export function releaseDates(item) {
+  const ask = (path) => getJSON(TMDB + path + (path.indexOf('?') < 0 ? '?' : '&') + 'api_key=' + encodeURIComponent(tmdbKey()), { timeout: 15000, quiet: true });
+  const own = /^tmdb:(\d+)/.exec(item.id);
+  const known = item.moviedb_id || (own && own[1]);
+  const id = known
+    ? Promise.resolve(known)
+    : ask('find/' + imdbOf(item.id) + '?external_source=imdb_id').then((r) => r && r.movie_results && r.movie_results[0] && r.movie_results[0].id);
+  return id.then((n) => (n ? ask('movie/' + n + '/release_dates').then((r) => (r && r.results) || null) : null));
 }
 
 // IMDb → { id, type: 'movie' | 'tv', overview, title } em PT-BR.
@@ -121,6 +136,7 @@ export function person(id) {
           name: c.title || c.name,
           poster: TMDB_IMG + 'w342' + c.poster_path,
           year: String(c.release_date || c.first_air_date || '').slice(0, 4),
+          date: c.release_date || '',
           role: c.character || c.job || '',
         }));
       return {
@@ -178,12 +194,12 @@ function mdblist(meta) {
         const v = r.value;
         if (v === null || v === undefined || v === 0) return;
         const src = String(r.source || '').toLowerCase();
-        if (src === 'tomatoes') out.push({ cls: 'rt', label: 'RT', value: v + '%' });
-        else if (src === 'popcorn' || src === 'tomatoesaudience') out.push({ cls: 'rt', label: t('Público'), value: v + '%' });
-        else if (src === 'metacritic') out.push({ cls: 'mc', label: 'MC', value: String(v) });
-        else if (src === 'trakt') out.push({ cls: 'trakt', label: 'Trakt', value: v + '%' });
-        else if (src === 'letterboxd') out.push({ cls: 'lb', label: 'LB', value: Number(v).toFixed(1) });
-        else if (src === 'tmdb') out.push({ cls: 'tmdb', label: 'TMDB', value: v + '%' });
+        if (src === 'tomatoes') out.push({ key: 'rt', cls: 'rt', label: 'RT', value: v + '%' });
+        else if (src === 'popcorn' || src === 'tomatoesaudience') out.push({ key: 'rtu', cls: 'rt', label: t('Público'), value: v + '%' });
+        else if (src === 'metacritic') out.push({ key: 'mc', cls: 'mc', label: 'MC', value: String(v) });
+        else if (src === 'trakt') out.push({ key: 'trakt', cls: 'trakt', label: 'Trakt', value: v + '%' });
+        else if (src === 'letterboxd') out.push({ key: 'lb', cls: 'lb', label: 'LB', value: Number(v).toFixed(1) });
+        else if (src === 'tmdb') out.push({ key: 'tmdb', cls: 'tmdb', label: 'TMDB', value: v + '%' });
       });
       return out;
     })
@@ -202,13 +218,44 @@ function anilistScore(meta) {
       if (!ids || !ids.anilist) return [];
       return postJSON('https://graphql.anilist.co', { query: 'query($id:Int){Media(id:$id,type:ANIME){averageScore}}', variables: { id: ids.anilist } }, { quiet: true }).then((r) => {
         const sc = r && r.data && r.data.Media && r.data.Media.averageScore;
-        return sc ? [{ cls: 'al', label: 'AniList', value: sc + '%' }] : [];
+        return sc ? [{ key: 'al', cls: 'al', label: 'AniList', value: sc + '%' }] : [];
       });
     })
     .catch(() => []);
 }
 
-export function ratings(meta, anime) {
-  const base = meta.imdbRating ? [{ cls: 'imdb', label: 'IMDb', value: String(meta.imdbRating) }] : [];
-  return Promise.all([mdblist(meta), anime ? anilistScore(meta) : Promise.resolve([])]).then((r) => base.concat(r[0], r[1]));
+// The Ratings Aggregator add-on (ElfHosted): TMDB, Rotten Tomatoes and an age rating, without a key.
+// The copy installed in the account is asked if there is one, else the public one.
+const AGGREGATOR = 'https://rating-aggregator.elfhosted.com';
+const AGGREGATOR_DAYS = 2;
+const seenRatings = Shelf('ratings', 300);
+
+function aggregator(meta) {
+  const imdb = imdbOf(meta.id);
+  if (!imdb || store.settings().ratingsAddon === false) return Promise.resolve([]);
+  const known = seenRatings.get(imdb, AGGREGATOR_DAYS);
+  if (known !== undefined) return Promise.resolve(parse(known));
+  const mine = addons.list().find((a) => a.manifest.id === addons.RATINGS_ID);
+  const type = meta.type === 'series' ? 'series' : 'movie';
+  return getJSON((mine ? mine.base : AGGREGATOR) + '/stream/' + type + '/' + imdb + '.json', { timeout: 15000, quiet: true })
+    .then((r) => {
+      const s = r && r.streams && r.streams[0];
+      const text = String((s && (s.description || s.title)) || '').slice(0, 600);
+      seenRatings.put(imdb, text);
+      return parse(text);
+    })
+    .catch(() => []);
+}
+
+// Every rating there is for a title. onList(list) is called at once with what the catalog already
+// says and again as each source answers, so a slow one doesn't hold back the others.
+export function ratings(meta, anime, onList) {
+  const lists = [meta.imdbRating ? [{ key: 'imdb', cls: 'imdb', label: 'IMDb', value: String(meta.imdbRating) }] : []];
+  onList(merge(lists));
+  [aggregator(meta), mdblist(meta), anime ? anilistScore(meta) : Promise.resolve([])].forEach((p, i) =>
+    p.then((list) => {
+      lists[i + 1] = list;
+      if (list.length) onList(merge(lists));
+    })
+  );
 }

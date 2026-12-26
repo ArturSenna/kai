@@ -37,6 +37,7 @@ export function CatalogView(entry) {
       const index = count++;
       grid.appendChild(
         card(m, {
+          type: entry.catalog.type,
           onSelect: () => openDetails(m.type || entry.catalog.type, m.id),
           onFocus: () => {
             if (count - index <= PER_ROW * 2) more();

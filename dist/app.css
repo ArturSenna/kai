@@ -419,3 +419,17 @@ body.oled .details-shade { background: linear-gradient(to right, #000 25%, rgba(
 [dir="rtl"] .card .poster-wrap .badge.new-badge { left: auto; right: 10px; }
 /* Performance mode: every change is instant (each fade/zoom repaints on the TV's slow GPU). */
 .perf *, .perf *:before, .perf *:after { -webkit-transition: none !important; transition: none !important; }
+
+/* "In Theaters" (api/theaters.js): on posters, and before the year on the banner and details */
+.card .poster-wrap .badge.in-theaters { left: 10px; right: auto; background: #d9371f; color: #fff; font-size: 17px; }
+[dir="rtl"] .card .poster-wrap .badge.in-theaters { left: auto; right: 10px; }
+span.in-theaters { display: inline-block; margin-right: 16px; padding: 3px 14px; border-radius: 8px; background: #d9371f; color: #fff; font-size: 19px; font-weight: 700; }
+[dir="rtl"] span.in-theaters { margin: 0 12px; } /* the line reads either way, by its first letters */
+/* Banner ratings: the line keeps its height while they load, so nothing below it moves */
+.hero .ratings { height: 38px; margin-bottom: 12px; }
+.hero-logo { max-height: 136px; margin-bottom: 16px; }
+.hero-meta { margin-bottom: 12px; }
+.hero-desc { margin-bottom: 22px; }
+.hero-dots { margin-top: 24px; }
+.hero .rating { padding: 4px 12px; font-size: 19px; background: rgba(255,255,255,0.12); }
+.rating.age { direction: ltr; background: transparent; box-shadow: inset 0 0 0 2px rgba(255,255,255,0.55); }

@@ -112,6 +112,15 @@ export function set(key, value) {
   rawSet(profileKey(activeProfile().id, key), value);
 }
 
+// ---------- Shared by all profiles (lib/shelf.js) ----------
+export function getShared(key, fallback) {
+  return rawGet('shared.' + key, fallback);
+}
+
+export function setShared(key, value) {
+  rawSet('shared.' + key, value);
+}
+
 // ---------- Preferências ----------
 // Da TV (iguais para todos os perfis):
 const DEVICE_KEYS = ['serverUrl', 'tmdbKey', 'mdblistKey', 'smoothScroll', 'perfMode', 'devlogUrl', 'lastUpdateCheck', 'askProfile', 'wizardDone', 'language'];

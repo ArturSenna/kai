@@ -5,6 +5,7 @@ import { smallPoster, smallBackground } from './lib/img.js';
 import * as store from './lib/store.js';
 import { avatar, switchProfile, createProfile } from './views/profiles.js';
 import { t } from './lib/i18n.js';
+import * as theaters from './api/theaters.js';
 
 let toastTimer = null;
 export function toast(msg, ms) {
@@ -169,10 +170,22 @@ export function card(item, opts) {
   } else wrap.appendChild(h('div.ph', { text: item.name || '' }));
   if (o.progress) wrap.appendChild(h('div.progress', null, h('i', { style: { width: Math.round(o.progress * 100) + '%' } })));
   if (o.badge) wrap.appendChild(h('div.badge', { text: o.badge }));
+  const film = item.type || !o.type ? item : Object.assign({}, item, { type: o.type });
+  theaters.mark(film, () => wrap.appendChild(h('div.badge.in-theaters', { text: t('Nos cinemas') })));
   return h('div.card', { focusable: true, cls: o.wide ? 'wide' : '', onSelect: o.onSelect, onFocus: o.onFocus }, [
     wrap,
     h('div.name', { text: o.title || item.name || '' }),
   ]);
+}
+
+// Ratings as chips (api/extras.js ratings()), on the banner and on a title's page.
+export function fillRatings(el, list) {
+  clear(el);
+  list.forEach((r) => el.appendChild(h('span.rating', { cls: r.cls }, [r.label ? h('b', { text: r.label }) : null, r.value])));
+}
+
+export function theatersPill() {
+  return h('span.in-theaters', { text: t('Nos cinemas') });
 }
 
 export function spinnerLine(text) {

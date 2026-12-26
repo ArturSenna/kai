@@ -5,7 +5,9 @@ import { KEY } from '../lib/nav.js';
 import * as addons from '../api/addons.js';
 import * as stremio from '../api/stremio.js';
 import * as hero from '../api/hero.js';
-import { topbar, card, spinnerLine } from '../ui.js';
+import { topbar, card, spinnerLine, fillRatings, theatersPill } from '../ui.js';
+import * as extras from '../api/extras.js';
+import * as theaters from '../api/theaters.js';
 import * as router from '../router.js';
 import { openDetails } from './details.js';
 import * as newEpisodes from '../api/newEpisodes.js';
@@ -155,7 +157,7 @@ export function HomeView() {
       const bg = /^tt\d+/.test(it._id) ? hero.background(it._id) : it.poster;
       track.appendChild(
         card(
-          { name: it.name, poster: it.poster },
+          { id: it._id, type: it.type, name: it.name, poster: it.poster, added: it._ctime },
           {
             wide: true,
             image: bg,
@@ -282,6 +284,7 @@ function buildRow(entry, parent) {
         metas.slice(0, ROW_LIMIT).forEach((m) => {
           track.appendChild(
             card(m, {
+              type: entry.catalog.type,
               onSelect: () => openDetails(m.type || entry.catalog.type, m.id),
             })
           );
@@ -319,6 +322,7 @@ function buildHero() {
   const logo = h('img.hero-logo', { alt: '' });
   const title = h('div.hero-title');
   const meta = h('div.hero-meta');
+  const ratings = h('div.ratings');
   const desc = h('div.hero-desc');
   const dots = h('div.hero-dots');
   const watchBtn = h('div.btn.primary', { focusable: true, html: '<span class="ico">▶</span>' + t('Assistir'), onSelect: () => open(true) });
@@ -330,7 +334,7 @@ function buildHero() {
     bgB,
     h('div.hero-shade-left'),
     h('div.hero-shade-bottom'),
-    h('div.hero-info', null, [logo, title, meta, desc, buttons, dots]),
+    h('div.hero-info', null, [logo, title, meta, ratings, desc, buttons, dots]),
   ]);
 
   let items = [];
@@ -380,13 +384,23 @@ function buildHero() {
     if (it.year) parts.push(it.year);
     if (it.runtime) parts.push(it.runtime);
     if (it.genres && it.genres.length) parts.push(it.genres.slice(0, 3).join(', '));
-    meta.innerHTML = (it.rating ? '<span class="imdb">★ ' + escapeHtml(it.rating) + '</span> · ' : '') + escapeHtml(parts.join(' · '));
+    meta.textContent = parts.join(' · ');
+    theaters.mark(it, () => items[index] === it && !meta.querySelector('.in-theaters') && meta.insertBefore(theatersPill(), meta.firstChild));
+    showRatings(it);
     desc.textContent = it.description || '';
     clear(dots);
     items.forEach((_, i) => dots.appendChild(h('span', { cls: i === index ? 'on' : '' })));
     // Pré-carrega o próximo fundo.
     const nx = items[(index + 1) % items.length];
     if (nx) new Image().src = nx.background;
+  }
+
+  // The answers of the next one are fetched too, so its ratings are there when it comes up.
+  function showRatings(it) {
+    const ask = (x, show) => extras.ratings({ id: x.id, type: x.type, imdbRating: x.rating }, false, show);
+    ask(it, (list) => items[index] === it && fillRatings(ratings, list));
+    const nx = items[(index + 1) % items.length];
+    if (nx && nx !== it) ask(nx, () => {});
   }
 
   function schedule() {
@@ -454,8 +468,4 @@ function buildHero() {
       return false;
     },
   };
-}
-
-function escapeHtml(s) {
-  return String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 }
