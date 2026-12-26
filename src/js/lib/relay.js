@@ -7,13 +7,13 @@
 import { getJSON } from './http.js';
 import { isTizen } from './platform.js';
 
-const HELPER = 'http://127.0.0.1:8095'; // the helper's address, as in lib/phone.js
+export const HELPER = 'http://127.0.0.1:8095'; // the helper's address, as in lib/phone.js
 // The helper exists under TizenBrew, and on the development PC when started by hand.
 const ENABLED = isTizen() || window.location.hostname === 'localhost';
 const ASK_AGAIN_MS = 10000;
 const HOME = /^http:\/\/(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/;
 
-let state = { ok: false, ip: '', at: 0 };
+let state = { ok: false, audio: false, ip: '', at: 0 };
 let pending = null;
 
 // Resolves true once the helper is there and can relay. A "no" is asked again after a while:
@@ -24,8 +24,8 @@ export function ready() {
   if (!pending) {
     pending = getJSON(HELPER + '/api/info', { timeout: 2500, quiet: true })
       .then(
-        (info) => (state = { ok: !!(info && info.relay), ip: (info && info.ip) || '', at: Date.now() }),
-        () => (state = { ok: false, ip: '', at: Date.now() })
+        (info) => (state = { ok: !!(info && info.relay), audio: !!(info && info.audio), ip: (info && info.ip) || '', at: Date.now() }),
+        () => (state = { ok: false, audio: false, ip: '', at: Date.now() })
       )
       .then(() => {
         pending = null;
@@ -38,6 +38,12 @@ export function ready() {
 // The helper is expected here but isn't relaying (not running, or an older copy still loaded).
 export function missing() {
   return ENABLED && !state.ok;
+}
+
+// The helper can list a film's audio tracks and play one of them (lib/fileaudio.js). An older copy
+// can't: it stays loaded until the TV restarts.
+export function hasAudio() {
+  return state.ok && state.audio;
 }
 
 // This TV's address on the home network, as the helper sees it ('' when unknown).

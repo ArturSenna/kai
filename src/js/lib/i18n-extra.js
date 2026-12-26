@@ -58,6 +58,9 @@ export const EN_EXTRA = {
   'Conexão nova com o vídeo': 'New connection to the video',
   'Reabre o arquivo depois de baixar tanto; evita os engasgos que surgem depois de muito tempo assistindo': 'Reopens the file after this much has downloaded; heads off the stutter that sets in after long viewing',
   'A cada {n} GB': 'Every {n} GB',
+  'Áudio: {lang}': 'Audio: {lang}',
+  'a TV não toca este formato': "the TV can't play this format",
+  'Se o som não mudar, reinicie a TV (segure o botão de ligar) e abra o app de novo.': "If the sound doesn't change, restart the TV (hold the power button) and open the app again.",
   'Abrindo uma conexão nova com o vídeo (a cada {n} GB)...': 'Opening a new connection to the video (every {n} GB)...',
 };
 
@@ -119,5 +122,8 @@ export const AR_EXTRA = {
   'Conexão nova com o vídeo': 'اتصال جديد بالفيديو',
   'Reabre o arquivo depois de baixar tanto; evita os engasgos que surgem depois de muito tempo assistindo': 'يعيد فتح الملف بعد تنزيل هذا القدر؛ يتفادى التقطّع الذي يظهر بعد المشاهدة الطويلة',
   'A cada {n} GB': 'كل {n} غيغابايت',
+  'Áudio: {lang}': 'الصوت: {lang}',
+  'a TV não toca este formato': 'التلفاز لا يشغّل هذه الصيغة',
+  'Se o som não mudar, reinicie a TV (segure o botão de ligar) e abra o app de novo.': 'إذا لم يتغيّر الصوت، أعد تشغيل التلفاز (اضغط مطولًا على زر التشغيل) وافتح التطبيق مجددًا.',
   'Abrindo uma conexão nova com o vídeo (a cada {n} GB)...': 'جارٍ فتح اتصال جديد بالفيديو (كل {n} غيغابايت)...',
 };

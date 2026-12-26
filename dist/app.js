@@ -3712,7 +3712,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
         qrcode3.createStringToBytes = function (unicodeData, numChars) {
           var unicodeMap = function () {
             var bin = base64DecodeInputStream(unicodeData);
-            var read = function read() {
+            var read2 = function read2() {
               var b = bin.read();
               if (b == -1) throw "eof";
               return b;
@@ -3722,9 +3722,9 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
             while (true) {
               var b0 = bin.read();
               if (b0 == -1) break;
-              var b1 = read();
-              var b2 = read();
-              var b3 = read();
+              var b1 = read2();
+              var b2 = read2();
+              var b3 = read2();
               var k = String.fromCharCode(b0 << 8 | b1);
               var v = b2 << 8 | b3;
               unicodeMap2[k] = v;
@@ -5700,6 +5700,9 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
     "Conexão nova com o vídeo": "New connection to the video",
     "Reabre o arquivo depois de baixar tanto; evita os engasgos que surgem depois de muito tempo assistindo": "Reopens the file after this much has downloaded; heads off the stutter that sets in after long viewing",
     "A cada {n} GB": "Every {n} GB",
+    "Áudio: {lang}": "Audio: {lang}",
+    "a TV não toca este formato": "the TV can't play this format",
+    "Se o som não mudar, reinicie a TV (segure o botão de ligar) e abra o app de novo.": "If the sound doesn't change, restart the TV (hold the power button) and open the app again.",
     "Abrindo uma conexão nova com o vídeo (a cada {n} GB)...": "Opening a new connection to the video (every {n} GB)..."
   };
   var AR_EXTRA = {
@@ -5760,6 +5763,9 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
     "Conexão nova com o vídeo": "اتصال جديد بالفيديو",
     "Reabre o arquivo depois de baixar tanto; evita os engasgos que surgem depois de muito tempo assistindo": "يعيد فتح الملف بعد تنزيل هذا القدر؛ يتفادى التقطّع الذي يظهر بعد المشاهدة الطويلة",
     "A cada {n} GB": "كل {n} غيغابايت",
+    "Áudio: {lang}": "الصوت: {lang}",
+    "a TV não toca este formato": "التلفاز لا يشغّل هذه الصيغة",
+    "Se o som não mudar, reinicie a TV (segure o botão de ligar) e abra o app de novo.": "إذا لم يتغيّر الصوت، أعد تشغيل التلفاز (اضغط مطولًا على زر التشغيل) وافتح التطبيق مجددًا.",
     "Abrindo uma conexão nova com o vídeo (a cada {n} GB)...": "جارٍ فتح اتصال جديد بالفيديو (كل {n} غيغابايت)..."
   };
 
@@ -6949,6 +6955,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
   var HOME = /^http:\/\/(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/;
   var state = {
     ok: false,
+    audio: false,
     ip: "",
     at: 0
   };
@@ -6963,12 +6970,14 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
       }).then(function (info2) {
         return state = {
           ok: !!(info2 && info2.relay),
+          audio: !!(info2 && info2.audio),
           ip: info2 && info2.ip || "",
           at: Date.now()
         };
       }, function () {
         return state = {
           ok: false,
+          audio: false,
           ip: "",
           at: Date.now()
         };
@@ -6981,6 +6990,9 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
   }
   function missing() {
     return ENABLED && !state.ok;
+  }
+  function hasAudio() {
+    return state.ok && state.audio;
   }
   function tvIp() {
     return state.ip;
@@ -9307,7 +9319,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
     var best = -1;
     var bestRank = Infinity;
     (tracks2 || []).forEach(function (track, i) {
-      if (titled(track.title, AUDIO_REJECT)) return;
+      if (track.mute || titled(track.title, AUDIO_REJECT)) return;
       var rank = (langs || []).indexOf(track.lang);
       if (rank >= 0 && rank < bestRank) {
         best = i;
@@ -9315,6 +9327,21 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
       }
     });
     return best;
+  }
+  function needsOwnStream(tracks2, index) {
+    return index > 0 || !!tracks2[0] && !tracks2[0].isDefault && tracks2.some(function (tr) {
+      return tr.isDefault;
+    });
+  }
+  function audioFormat(id) {
+    var c = String(id || "");
+    if (/^A_DTS|^dts/i.test(c)) return "DTS";
+    if (/^A_(TRUEHD|MLP)|^mlpa/i.test(c)) return "TrueHD";
+    if (/^A_EAC3|^ec-3/i.test(c)) return "E-AC3";
+    if (/^A_AC3|^ac-3/i.test(c)) return "AC3";
+    if (/^A_AAC|^mp4a/i.test(c)) return "AAC";
+    if (/^A_PCM|^[st]owt|^[li]pcm/i.test(c)) return "PCM";
+    return c.replace(/^A_/, "");
   }
   function unplayableAudio(text) {
     var t2 = String(text || "");
@@ -9826,8 +9853,8 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
       Object.keys(raw).forEach(function (key2) {
         var v = answerFor(key2);
         if (via === "sound" && v.state === "bad" && !(heardOut && fits)) v.state = "unsure";
-        var last2 = out[key2];
-        if (last2 && last2.state === v.state && last2.shift === v.shift && last2.conf === v.conf) return;
+        var last3 = out[key2];
+        if (last3 && last3.state === v.state && last3.shift === v.shift && last3.conf === v.conf) return;
         out[key2] = v;
         o.onResult(key2, v);
       });
@@ -10109,7 +10136,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
     var _cues = [];
     var busy = false;
     var _reading = false;
-    var last2 = 0;
+    var last3 = 0;
     var fails = 0;
     var _failed = false;
     var stopped = false;
@@ -10120,7 +10147,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
     function release() {
       if (!_reading) return;
       _reading = false;
-      last2 = 0;
+      last3 = 0;
       o.getText(o.stopUrl(session2)).catch(function () {});
       session2 = o.newSession();
     }
@@ -10129,7 +10156,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
       _reading = true;
       o.getText(o.blockUrl(session2, k)).then(function (text) {
         have[k] = true;
-        last2 = k;
+        last3 = k;
         fails = 0;
         o.parse(text).forEach(function (c) {
           var key2 = c.start + "|" + c.text;
@@ -10166,7 +10193,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
         for (var k = n; k <= n + AHEAD_MAX && !missing2; k++) if (!have[k]) missing2 = k;
         if (!missing2) return release();
         if (!_reading && missing2 > n + AHEAD_MIN) return;
-        if (_reading && last2 && missing2 !== last2 + 1) release();
+        if (_reading && last3 && missing2 !== last3 + 1) release();
         fetchBlock(missing2);
       },
       // The text for this moment is in (an empty block counts: nobody speaks).
@@ -10443,14 +10470,63 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
     });
   }
 
+  // src/js/lib/fileaudio.js
+  var ANSWER_MS = 3e4;
+  var last2 = "not asked";
+  function read(url3) {
+    return ready().then(function () {
+      if (!hasAudio()) {
+        last2 = missing() ? "no helper" : "older helper: restart the TV";
+        return null;
+      }
+      return getJSON(HELPER + "/api/tracks?u=" + encodeURIComponent(url3), {
+        timeout: ANSWER_MS,
+        quiet: true
+      }).then(function (file) {
+        if (!file || !file.id || !file.audio) {
+          last2 = "not readable: " + (file && file.error || "no answer");
+          return null;
+        }
+        last2 = file.kind + ", " + file.audio.length + " audio";
+        return {
+          id: file.id,
+          audio: file.audio.map(describe)
+        };
+      }, function () {
+        last2 = "the helper gave no answer";
+        return null;
+      });
+    });
+  }
+  function describe(tr) {
+    var format = audioFormat(tr.codec);
+    return {
+      lang: ofTrack(tr.lang, tr.title),
+      title: tr.title || "",
+      format: format,
+      channels: tr.channels || 0,
+      isDefault: !!tr.isDefault,
+      mute: isTizen() && /^(DTS|TrueHD)$/.test(format)
+    };
+  }
+  function address(file, index) {
+    return HELPER + "/api/play/" + file.id + "/" + index + "/video.mkv";
+  }
+  function needsRestart() {
+    return isTizen() && !missing() && !hasAudio();
+  }
+  function status4() {
+    return last2;
+  }
+
   // src/js/lib/sourcesubs.js
   function fileIdent(stream2, videoId) {
     var bh = stream2 && stream2.behaviorHints || {};
     var name = bh.filename || bh.videoHash || "";
     if (!name && typeof stream2.infoHash === "string") name = stream2.infoHash + ":" + stream2.fileIdx;
     if (!name && typeof stream2.url === "string") {
-      var last2 = stream2.url.split(/[?#]/)[0].split("/").pop() || "";
-      if (/\.(mkv|mp4|m4v|avi|ts|webm|mov)$/i.test(last2)) name = last2;
+      var last3 = stream2.url.split(/[?#]/)[0].split("/").pop() || "";
+      if (/\.(mkv|mp4|m4v|avi|ts|webm|mov)$/i.test(last3)) name = last3;
     }
     return name ? videoId + "|" + name : "";
   }
@@ -10833,6 +10909,14 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
     };
     var currentAudio = null;
     var triedTranscode = false;
+    var fileAudio = null;
+    var fileAudioAsked = null;
+    var oneTrack = null;
+    var oneTrackRefused = false;
+    var oneTrackTimer = null;
+    var oneTrackRetried = 0;
+    var audioByHand = false;
+    var openings = 0;
     var seriesInfo = function seriesInfo() {
       return opts.isSeries ? {
         season: video.season,
@@ -10867,6 +10951,15 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
       };
       stop();
       currentAudio = null;
+      fileAudio = null;
+      fileAudioAsked = null;
+      oneTrack = null;
+      oneTrackRefused = false;
+      oneTrackRetried = 0;
+      audioByHand = false;
+      clearTimeout(oneTrackTimer);
+      audioAfterReopen = null;
+      var opening = ++openings;
       autoSub = {
         order: Infinity,
         tries: 0,
@@ -10896,13 +10989,17 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
       nativeOffDone = false;
       hideSkip();
       toPlayable(stream2, seriesInfo()).then(function (res) {
-        if (!alive) return;
+        if (!alive || opening !== openings) return null;
         mediaUrl = res.url;
         viaServer = res.viaServer;
+        return addressForAudio();
+      }).then(function (src) {
+        if (!alive || !src || opening !== openings) return;
         log.info("Tocando", mediaUrl);
         hasPlayed = false;
         videoEl.autoplay = true;
-        videoEl.src = mediaUrl;
+        videoEl.src = src;
+        watchOneTrack();
         freeBackgroundMemory();
         loadSubtitles();
         readEmbedded();
@@ -10977,25 +11074,120 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
     function rememberChoice(choice) {
       if (choice.lang && choice.lang !== "und") rememberFor(SUB_CHOICES, choice);
     }
+    var AUDIO_WAIT_MS = 5e3;
+    function readFileAudio() {
+      if (!fileAudioAsked) {
+        var forUrl = mediaUrl;
+        fileAudioAsked = read(mediaUrl).then(function (file) {
+          if (!alive || forUrl !== mediaUrl) return null;
+          fileAudio = file;
+          if (!file) fileAudioAsked = null;
+          return file;
+        });
+      }
+      return fileAudioAsked;
+    }
+    function canGiveOneTrack() {
+      return !!fileAudio && !triedTranscode && !oneTrackRefused;
+    }
+    function openTrack(index) {
+      currentAudio = index;
+      oneTrack = needsOwnStream(fileAudio.audio, index) ? index : null;
+      return oneTrack === null ? mediaUrl : address(fileAudio, index);
+    }
+    function addressForAudio() {
+      if (!wantedAudio().length) return Promise.resolve(mediaUrl);
+      var patience = new Promise(function (resolve) {
+        return setTimeout(resolve, AUDIO_WAIT_MS);
+      });
+      return Promise.race([readFileAudio(), patience]).then(function () {
+        if (!fileAudio) return mediaUrl;
+        autoDone.audio = true;
+        var idx = fileAudio.audio.length > 1 ? pickAudio(fileAudio.audio, wantedAudio()) : -1;
+        if (idx < 0) return mediaUrl;
+        log.info("Áudio automático: faixa " + idx + " (" + fileAudio.audio[idx].lang + ")");
+        return openTrack(idx);
+      });
+    }
+    function refuseOneTrack() {
+      log.warn("Áudio: a TV não abriu o arquivo com uma faixa só");
+      oneTrackRefused = true;
+      oneTrack = null;
+      reopenAt(whereNow(), {
+        src: mediaUrl
+      });
+    }
+    function watchOneTrack() {
+      clearTimeout(oneTrackTimer);
+      if (oneTrack === null) return;
+      oneTrackTimer = setTimeout(function () {
+        return alive && oneTrack !== null && videoEl.readyState < 1 && refuseOneTrack();
+      }, 25e3);
+    }
+    function whereNow() {
+      return pendingStart > 0 ? pendingStart / 1e3 + 1 : videoEl.currentTime;
+    }
+    function selectAudio(index) {
+      if (!canGiveOneTrack() || !fileAudio.audio[index]) return selectEmbeddedAudio(index);
+      if (needsOwnStream(fileAudio.audio, index) ? oneTrack === index : oneTrack === null) {
+        if (currentAudio !== null && currentAudio !== index) selectEmbeddedAudio(index);
+        return;
+      }
+      var paused = videoEl.paused && hasPlayed;
+      var src = openTrack(index);
+      reopenAt(whereNow(), {
+        src: src,
+        paused: paused,
+        message: t("Áudio: {lang}", {
+          lang: langName(fileAudio.audio[index].lang)
+        })
+      });
+    }
     function audioTracks() {
       var native = videoEl.audioTracks;
       var out = [];
-      if (native && native.length) {
-        for (var i = 0; i < native.length; i++) out.push({
-          lang: ofTrack(native[i].language, native[i].label),
-          title: native[i].label || "",
-          active: !!native[i].enabled
+      if (fileAudio && !triedTranscode) {
+        var on = currentAudio;
+        if (on === null && native && native.length === fileAudio.audio.length) {
+          for (var i = 0; i < native.length && on === null; i++) if (native[i].enabled) on = i;
+        }
+        fileAudio.audio.forEach(function (tr, i) {
+          return out.push(Object.assign({}, tr, {
+            active: i === (on || 0)
+          }));
         });
+      } else if (native && native.length) {
+        var named = embedded && embedded.audio.length === native.length ? embedded.audio : [];
+        for (var _i7 = 0; _i7 < native.length; _i7++) {
+          var other = named[_i7] || {};
+          var title = native[_i7].label || other.label || "";
+          var code = ofTrack(native[_i7].language, title);
+          if (!code || code === "und") code = ofTrack(other.lang, title);
+          out.push({
+            lang: code,
+            title: title,
+            active: !!native[_i7].enabled
+          });
+        }
       } else if (embedded && embedded.audio.length) {
         embedded.audio.forEach(function (tr, i) {
           return out.push({
             lang: ofTrack(tr.lang, tr.label),
             title: tr.label || "",
+            format: tr.codec,
+            channels: tr.channels,
             active: currentAudio === null ? i === 0 : currentAudio === i
           });
         });
       }
       return out;
+    }
+    function wantedAudio() {
+      var choice = savedFor(AUDIO_CHOICES);
+      var wanted = prefs(settings2.audioLangs);
+      return choice ? [choice].concat(wanted.filter(function (x) {
+        return x !== choice;
+      })) : wanted;
     }
     function audioLang() {
       var on = audioTracks().find(function (a) {
@@ -11006,31 +11198,38 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
     function autoPickAudio() {
       var list2 = audioTracks();
       if (autoDone.audio || !list2.length) return;
-      autoDone.audio = true;
-      var choice = savedFor(AUDIO_CHOICES);
-      var wanted = prefs(settings2.audioLangs);
-      var idx = list2.length > 1 ? pickAudio(list2, choice ? [choice].concat(wanted.filter(function (x) {
-        return x !== choice;
-      })) : wanted) : -1;
-      if (idx >= 0 && !list2[idx].active) {
+      var wanted = wantedAudio();
+      var idx = pickAudio(list2, wanted);
+      if (idx >= 0 && list2[idx].lang === wanted[0] || list2.length > 1 && list2.every(function (tr) {
+        return tr.lang && tr.lang !== "und";
+      })) autoDone.audio = true;
+      if (idx >= 0 && (!list2[idx].active || canGiveOneTrack())) {
         log.info("Áudio automático: faixa " + idx + " (" + list2[idx].lang + ")");
-        selectEmbeddedAudio(idx);
+        selectAudio(idx);
       }
       autoPick();
     }
     function scheduleAudioPick() {
+      var forUrl = mediaUrl;
+      var again = function again() {
+        return alive && hasPlayed && forUrl === mediaUrl && autoPickAudio();
+      };
       autoPickAudio();
       [1500, 5e3].forEach(function (ms) {
-        return setTimeout(function () {
-          return alive && autoPickAudio();
-        }, ms);
+        return setTimeout(again, ms);
       });
+      if (!wantedAudio().length || fileAudio) return;
+      readFileAudio().then(again);
       setTimeout(function () {
-        if (!alive || !hasPlayed || autoDone.audio || !isAvailable()) return;
-        if (!prefs(settings2.audioLangs).length && !savedFor(AUDIO_CHOICES)) return;
-        loadEmbeddedTracks().then(function () {
-          return alive && autoPickAudio();
+        if (!alive || forUrl !== mediaUrl || fileAudio || audioByHand) return;
+        readFileAudio().then(function (file) {
+          if (!file || audioByHand) return;
+          autoDone.audio = false;
+          again();
         });
+      }, 12e3);
+      setTimeout(function () {
+        if (alive && forUrl === mediaUrl && hasPlayed && !autoDone.audio && isAvailable()) loadEmbeddedTracks().then(again);
       }, 2e4);
     }
     function wantedSubs() {
@@ -11187,8 +11386,15 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
         if (audioAfterReopen !== null) {
           var idx = audioAfterReopen;
           audioAfterReopen = null;
+          var ready2 = function ready2() {
+            return !!videoEl.audioTracks && videoEl.audioTracks.length > idx;
+          };
+          var opening = openings;
+          var restore = function restore() {
+            return alive && forVideo === video && opening === openings && currentAudio === idx && selectEmbeddedAudio(idx);
+          };
           setTimeout(function () {
-            return alive && forVideo === video && selectEmbeddedAudio(idx);
+            return ready2() ? restore() : setTimeout(restore, 3500);
           }, 1500);
         } else scheduleAudioPick();
         setTimeout(function () {
@@ -11344,6 +11550,11 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
       var err = videoEl.error;
       log.warn("Erro de vídeo", err && err.code, mediaUrl);
       if (!alive) return;
+      if (oneTrack !== null) {
+        if (!hasPlayed || Date.now() - oneTrackRetried < 6e4) return refuseOneTrack();
+        oneTrackRetried = Date.now();
+        return reopenAt(whereNow());
+      }
       if (!hasPlayed && opts.fallbacks && opts.fallbacks.length) {
         stream2 = opts.fallbacks.shift();
         handPick = null;
@@ -11644,6 +11855,10 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
       } catch (e) {}
       var preload = settings2.embeddedPreload === false ? "off" : s.quiet ? "paused for this video" : preloadIndex !== null ? "on" : "no track to load";
       rows.push({
+        label: "Audio: " + (oneTrack !== null ? "only track #" + oneTrack + ", through the helper" : currentAudio !== null && !canGiveOneTrack() ? "track #" + currentAudio + " asked of the TV" : "the file as it is"),
+        sub: "file read by the helper: " + status4() + (oneTrackRefused ? " · the TV refused the one-track stream" : "")
+      });
+      rows.push({
         label: "Subtitle pre-load: " + preload
       });
       rows.push(syncRow());
@@ -11658,22 +11873,25 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
       pausedSince = 0;
       holdPaused = paused;
       if (!paused) showSpinner(true);
-      if (planned) toast(t("Abrindo uma conexão nova com o vídeo (a cada {n} GB)...", {
+      if (how && how.message) toast(how.message);else if (planned) toast(t("Abrindo uma conexão nova com o vídeo (a cada {n} GB)...", {
         n: renewEvery() / GB
       }));else toast(t("Reconectando ao vídeo..."));
       pendingStart = Math.max(0, pos - 1) * 1e3;
-      var src = videoEl.currentSrc || mediaUrl;
+      var src = how && how.src || videoEl.currentSrc || mediaUrl;
+      var opening = ++openings;
+      clearTimeout(oneTrackTimer);
       try {
         videoEl.pause();
         videoEl.removeAttribute("src");
         videoEl.load();
       } catch (e) {}
       setTimeout(function () {
-        if (!alive) return;
+        if (!alive || opening !== openings) return;
         hasPlayed = false;
-        audioAfterReopen = currentAudio;
+        audioAfterReopen = canGiveOneTrack() ? null : currentAudio;
         videoEl.autoplay = !paused;
         videoEl.src = src;
+        watchOneTrack();
         nativeOffDone = false;
         if (currentSub.kind === "embedded" && !currentSub.extracted) {
           var idx = currentSub.index;
@@ -11712,6 +11930,8 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
     }
     function transcode() {
       triedTranscode = true;
+      oneTrack = null;
+      currentAudio = null;
       var base2 = baseUrl();
       var id = Math.random().toString(36).slice(2) + Date.now().toString(36);
       var q = ["mediaURL=" + encodeURIComponent(mediaUrl)];
@@ -12284,37 +12504,32 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
       });
     }
     function audioMenu() {
-      withTracks(openAudioMenu);
+      if (fileAudio || triedTranscode) return withTracks(openAudioMenu);
+      toast(t("Lendo as faixas do arquivo..."), 2500);
+      readFileAudio().then(function (file) {
+        return alive && (file ? openAudioMenu() : withTracks(openAudioMenu));
+      });
     }
     function openAudioMenu() {
-      var native = videoEl.audioTracks;
-      var list2 = [];
-      if (native && native.length) {
-        for (var i = 0; i < native.length; i++) {
-          list2.push({
-            label: langName(ofTrack(native[i].language, native[i].label)) + (native[i].label ? " · " + native[i].label : ""),
-            value: i,
-            checked: native[i].enabled
-          });
-        }
-      } else if (embedded && embedded.audio.length) {
-        list2 = embedded.audio.map(function (tr, i) {
-          return {
-            label: langName(ofTrack(tr.lang, tr.label)) + (tr.label ? " · " + tr.label : ""),
-            sub: [tr.codec, tr.channels ? t("{n} canais", {
-              n: tr.channels
-            }) : ""].filter(Boolean).join(" · "),
-            value: i,
-            checked: currentAudio === null ? i === 0 : currentAudio === i
-          };
-        });
-      }
+      var list2 = audioTracks().map(function (tr, i) {
+        return {
+          label: langName(tr.lang) + (tr.title ? " · " + tr.title : ""),
+          sub: [tr.format, tr.channels ? t("{n} canais", {
+            n: tr.channels
+          }) : "", tr.mute ? t("a TV não toca este formato") : ""].filter(Boolean).join(" · "),
+          value: i,
+          checked: tr.active
+        };
+      });
       menu(t("Áudio"), list2, {
         empty: isAvailable() ? t("Só uma faixa de áudio.") : t("Para listar as faixas, conecte o servidor do PC em Ajustes."),
         onPick: function onPick(i) {
           var picked = audioTracks()[i];
           if (picked && picked.lang && picked.lang !== "und") rememberFor(AUDIO_CHOICES, picked.lang);
-          selectEmbeddedAudio(i);
+          autoDone.audio = true;
+          audioByHand = true;
+          selectAudio(i);
+          if (!canGiveOneTrack() && needsRestart()) toast(t("Se o som não mudar, reinicie a TV (segure o botão de ligar) e abra o app de novo."), 6e3);
           setTimeout(function () {
             return alive && autoPick();
           }, 500);
@@ -12672,6 +12887,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
         clearInterval(statusTimer);
         clearTimeout(hideTimer);
         clearTimeout(seekCommitTimer);
+        clearTimeout(oneTrackTimer);
         disableEmbeddedSubs();
         stop();
         stopEmbLoaders();
@@ -13066,7 +13282,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
       close();
       o.onPlay(pick2);
     }
-    function status4(text, progress2) {
+    function status5(text, progress2) {
       statusText.textContent = text;
       bar.style.visibility = progress2 === null ? "hidden" : "";
       barFill.style.width = Math.round((progress2 || 0) * 100) + "%";
@@ -13140,7 +13356,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
       build(tracks3, all3);
       if (!tested.length) {
         var names = wanted.map(langShort).join(" / ");
-        status4(names ? t("Nenhuma legenda de addon em {langs} para este vídeo.", {
+        status5(names ? t("Nenhuma legenda de addon em {langs} para este vídeo.", {
           langs: names
         }) : t("Escolha o idioma da legenda em Ajustes."), null);
         return;
@@ -13148,7 +13364,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
       if (tested.every(function (s) {
         return results[subKey(s)];
       })) {
-        status4(t("Já testadas com este arquivo."), null);
+        status5(t("Já testadas com este arquivo."), null);
         return;
       }
       log.info("Teste de sincronia antes de tocar: " + tested.length + " legenda(s), a partir de " + at + "s");
@@ -13192,11 +13408,11 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
       if (!alive || !session2) return;
       session2.tick();
       var s = session2.status();
-      if (s.step === "track") status4(t("Lendo a legenda embutida ({lang}) pelo PC...", {
+      if (s.step === "track") status5(t("Lendo a legenda embutida ({lang}) pelo PC...", {
         lang: langName(s.track.lang)
-      }), s.progress);else if (s.step === "sound") status4(t("Ouvindo o áudio do arquivo pelo PC..."), s.progress);else if (s.step === "compare") status4(t("Comparando..."), 1);else {
+      }), s.progress);else if (s.step === "sound") status5(t("Ouvindo o áudio do arquivo pelo PC..."), s.progress);else if (s.step === "compare") status5(t("Comparando..."), 1);else {
         clearInterval(timer);
-        status4(s.step === "off" ? t("O teste parou: {why}", {
+        status5(s.step === "off" ? t("O teste parou: {why}", {
           why: s.why || "?"
         }) : t("Pronto. Escolha uma legenda para tocar."), null);
         tested.forEach(function (x) {
@@ -13205,7 +13421,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
         session2.stop();
       }
     }
-    status4(t("Lendo as faixas do arquivo..."), 0);
+    status5(t("Lendo as faixas do arquivo..."), 0);
     var tracks2 = o.tracks ? Promise.resolve(o.tracks) : tracks(mediaUrl).then(function (tr) {
       if (tr && o.onTracks) o.onTracks(tr);
       return tr;
@@ -13845,7 +14061,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
         smartActive = false;
         clearTimeout(smartTimer);
         if (playing) return;
-        status4();
+        status5();
         probeTop(list2);
       }
       stopSmartNow = stopSmart;
@@ -13899,7 +14115,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
         stopSmart(true);
         play(video, best, all3, list3.slice(1, 1 + SMART_FALLBACKS));
       }
-      function status4() {
+      function status5() {
         if (smartActive) {
           sub.textContent = t("Escolha inteligente: procurando a melhor fonte...") + "  ·  " + t("aperte uma seta para escolher você");
           barFill.style.width = Math.round((srcs.length - pendingCount) / srcs.length * 100) + "%";
@@ -13927,7 +14143,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
           return g.el.style.display = filter === "all" || filter === g.addon.transportUrl ? "" : "none";
         });
         list2.scrollTop = 0;
-        status4();
+        status5();
         var first = firstVisibleItem();
         if (first) focus(first);
       }
@@ -13956,11 +14172,11 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
           }
         });
       }
-      status4();
+      status5();
       (serverOk ? Promise.resolve() : check().then(function (r) {
         return serverOk = r.ok;
       })).then(function () {
-        status4();
+        status5();
         return fetchStreams(meta.type, video.id, function (addon, streams) {
           if (!alive || streamsVideo !== video) return;
           pendingCount--;
@@ -13989,7 +14205,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
               text: t("Nenhuma fonte encontrada.")
             }));
           }
-          status4();
+          status5();
           decideSmart(false);
           if (!smartActive) probeTop(list2);
         });
@@ -14255,12 +14471,12 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
       "data-scroll-y": ""
     });
     var grid = h("div.grid");
-    var status4 = h("div.grid-status");
+    var status5 = h("div.grid-status");
     scroller.appendChild(h("div.row-title.catalog-title", {
       text: catalogTitle(entry)
     }));
     scroller.appendChild(grid);
-    scroller.appendChild(status4);
+    scroller.appendChild(status5);
     el.appendChild(scroller);
     var paging = canPage(entry);
     var seen = {};
@@ -14286,8 +14502,8 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
     function more() {
       if (loading || done) return;
       loading = true;
-      clear(status4);
-      status4.appendChild(spinnerLine(t("Carregando...")));
+      clear(status5);
+      status5.appendChild(spinnerLine(t("Carregando...")));
       var before = count;
       fetchCatalog(entry, count ? {
         skip: count
@@ -14298,8 +14514,8 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
         done = true;
       }).then(function () {
         loading = false;
-        clear(status4);
-        if (!count) status4.appendChild(h("div.hint", {
+        clear(status5);
+        if (!count) status5.appendChild(h("div.hint", {
           text: t("Nada por aqui.")
         }));
       });
@@ -15036,7 +15252,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
   var REPO = "ArturSenna/kai";
   var REPO_URL = "https://github.com/" + REPO;
   var VERSION = "1.2.0";
-  var BUILD = "2026-12-03T00:27:45.086Z";
+  var BUILD = "2026-12-26T13:27:48.800Z";
   var RAW = "https://raw.githubusercontent.com/" + REPO + "/main/";
   var PURGE = "https://purge.jsdelivr.net/gh/" + REPO + "/";
   var FILES = ["package.json", "dist/index.html", "dist/loader.js", "dist/app.js", "dist/app.css", "dist/remote-service.js", "dist/build.json", "dist/jassub/jassub-worker.js"];
@@ -15083,8 +15299,8 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
     });
   }
   function shouldAutoCheck() {
-    var last2 = settings().lastUpdateCheck || 0;
-    return Date.now() - last2 > 24 * 3600 * 1e3;
+    var last3 = settings().lastUpdateCheck || 0;
+    return Date.now() - last3 > 24 * 3600 * 1e3;
   }
 
   // src/js/views/login.js
@@ -16465,34 +16681,34 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
       card2.appendChild(h("h1", {
         text: t("Servidor de torrents no PC")
       }));
-      var status4 = h("p", {
+      var status5 = h("p", {
         text: isAvailable() ? t("Servidor conectado em {url}. Torrents liberados.", {
           url: baseUrl()
         }) : t("Para tocar torrents, deixe o stremio-service aberto num PC da rede. Links de debrid funcionam sem ele.")
       });
-      card2.appendChild(status4);
+      card2.appendChild(status5);
       card2.appendChild(h("div.actions", {
         "data-group": ""
       }, [btn(t("Procurar na rede"), true, function () {
-        status4.textContent = t("Procurando o servidor na rede...");
+        status5.textContent = t("Procurando o servidor na rede...");
         scan(function (done, total) {
-          return status4.textContent = t("Procurando o servidor na rede...") + " " + Math.round(done / total * 100) + "%";
+          return status5.textContent = t("Procurando o servidor na rede...") + " " + Math.round(done / total * 100) + "%";
         }).then(function (ip) {
           if (!ip) {
-            status4.textContent = t("Nenhum servidor encontrado. Você pode configurar depois em Ajustes.");
+            status5.textContent = t("Nenhum servidor encontrado. Você pode configurar depois em Ajustes.");
             return;
           }
           saveSettings({
             serverUrl: ip
           });
           return check().then(function () {
-            status4.textContent = t("Servidor encontrado em {ip}", {
+            status5.textContent = t("Servidor encontrado em {ip}", {
               ip: ip
             }) + "!";
             toast(t("Servidor do PC conectado"));
           });
         }).catch(function () {
-          return status4.textContent = t("Não foi possível procurar. Configure depois em Ajustes.");
+          return status5.textContent = t("Não foi possível procurar. Configure depois em Ajustes.");
         });
       }), btn(isAvailable() ? t("Continuar") : t("Pular"), false, next)]));
     }

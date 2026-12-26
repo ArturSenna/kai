@@ -12,8 +12,12 @@ features to Tizen, fully controlled with the Samsung remote.
 >   Portuguese and an optional second language as fallbacks. A subtitle or audio track picked by
 >   hand is remembered for the rest of the series.
 > - **Smart track selection**, after desktop Kai's Smart Track Selector: the preferred audio
->   language is picked from the TV's own track list, no subtitles come on when the audio is already
->   in your language (only forced ones), and signs/songs or commentary tracks are never picked.
+>   language is picked, no subtitles come on when the audio is already in your language (only forced
+>   ones), and signs/songs or commentary tracks are never picked.
+> - **Audio tracks that really change**: Samsung's web player often keeps playing a file's first
+>   track whatever is picked, so the app's helper on the TV hands it the same MKV/MP4 with only the
+>   wanted track visible. Nothing is converted and no PC is needed. After updating, restart the TV
+>   once (hold the power button) so the new helper is loaded.
 > - **Built-in (MKV) subtitles** through [stremio-service](https://github.com/Stremio/stremio-service/releases)
 >   on a PC: Samsung's player doesn't expose them, so the PC extracts them as text.
 > - **ASS/SSA subtitles** drawn with their own fonts, colours and positions
@@ -286,8 +290,8 @@ app also checks once a day and tells you when there's something new.
 
 ## Known limitations
 
-- **Audio and subtitle track switching** inside a video doesn't use Samsung's player API yet,
-  so it may not work on every TV. Please open an issue if it doesn't on yours.
+- **Audio track switching** reopens the video at the same spot (a few seconds), and works on MKV
+  and MP4 files. For other formats (HLS, AVI) it is up to the TV, which may ignore it.
 - The AI enhancements of the PC version of Stremio Kai (SVP, VapourSynth, Anime4K) are not
   included: TVs can't run them.
 

@@ -26,6 +26,7 @@ import * as renew from '../lib/streamrenew.js';
 import * as synccheck from '../lib/synccheck.js';
 import * as audiodecode from '../lib/audiodecode.js';
 import * as pcread from '../lib/pcread.js';
+import * as fileaudio from '../lib/fileaudio.js';
 import { fileIdent as identOf } from '../lib/sourcesubs.js';
 import * as filememory from '../lib/filememory.js';
 import { langName, signed, syncLabel } from '../lib/sublabels.js';
@@ -110,6 +111,14 @@ function PlayerView(opts) {
   let currentSub = { kind: 'off' };
   let currentAudio = null;
   let triedTranscode = false;
+  let fileAudio = null; // the file's audio tracks, read by the TV's helper (lib/fileaudio.js)
+  let fileAudioAsked = null;
+  let oneTrack = null; // the only audio track in the stream the TV was given; null = the file as it is
+  let oneTrackRefused = false; // the TV wouldn't play such a stream of this file
+  let oneTrackTimer = null;
+  let oneTrackRetried = 0; // when a one-track stream that broke while playing was last opened again
+  let audioByHand = false; // picked from the menu for this video: the automatic pick stays out of it
+  let openings = 0; // counts them: a reopen under way gives way to a newer one
 
   const seriesInfo = () => (opts.isSeries ? { season: video.season, episode: video.episode } : null);
 
@@ -138,6 +147,15 @@ function PlayerView(opts) {
     currentSub = { kind: 'off' };
     asscanvas.stop();
     currentAudio = null;
+    fileAudio = null;
+    fileAudioAsked = null;
+    oneTrack = null;
+    oneTrackRefused = false;
+    oneTrackRetried = 0;
+    audioByHand = false;
+    clearTimeout(oneTrackTimer);
+    audioAfterReopen = null;
+    const opening = ++openings;
     autoSub = { order: Infinity, tries: 0, forcedOnly: '' };
     failedSubs = {};
     stopEmbLoaders();
@@ -160,15 +178,20 @@ function PlayerView(opts) {
     server
       .toPlayable(stream, seriesInfo())
       .then((res) => {
-        if (!alive) return;
+        if (!alive || opening !== openings) return null;
         mediaUrl = res.url;
         viaServer = res.viaServer;
+        return addressForAudio();
+      })
+      .then((src) => {
+        if (!alive || !src || opening !== openings) return;
         log.info('Tocando', mediaUrl);
         // Só src + autoplay, como o player oficial do Stremio no webOS: load()/play() extras
         // faziam a TV abrir o stream duas vezes.
         hasPlayed = false;
         videoEl.autoplay = true;
-        videoEl.src = mediaUrl;
+        videoEl.src = src;
+        watchOneTrack();
         freeBackgroundMemory();
         loadSubtitles();
         readEmbedded();
@@ -260,16 +283,116 @@ function PlayerView(opts) {
   }
 
   // ---- Audio ----
-  // The tracks as the TV's own player lists them (Samsung does), else as the PC server read them.
+  // Samsung's player lists the tracks and accepts a change, but on many files the sound stays on the
+  // first one. So the helper on the TV reads the tracks from the file, and to change the TV is
+  // given the file with only the wanted track in it (lib/fileaudio.js). The TV's own switch is what
+  // is left when the helper can't: an older copy of it, or a stream that isn't an MKV or MP4.
+  const AUDIO_WAIT_MS = 5000; // how long the start of a video waits for the file's track list
+
+  function readFileAudio() {
+    if (!fileAudioAsked) {
+      const forUrl = mediaUrl;
+      fileAudioAsked = fileaudio.read(mediaUrl).then((file) => {
+        if (!alive || forUrl !== mediaUrl) return null;
+        fileAudio = file;
+        if (!file) fileAudioAsked = null; // the helper may only be starting: asked again next time
+        return file;
+      });
+    }
+    return fileAudioAsked;
+  }
+
+  function canGiveOneTrack() {
+    return !!fileAudio && !triedTranscode && !oneTrackRefused;
+  }
+
+  // What to open for audio track `index`, noting it as the one playing.
+  function openTrack(index) {
+    currentAudio = index;
+    oneTrack = trackselect.needsOwnStream(fileAudio.audio, index) ? index : null;
+    return oneTrack === null ? mediaUrl : fileaudio.address(fileAudio, index);
+  }
+
+  // Before a video opens: with a language to look for, the file's tracks are read first, so it
+  // starts in that language instead of changing to it.
+  function addressForAudio() {
+    if (!wantedAudio().length) return Promise.resolve(mediaUrl);
+    const patience = new Promise((resolve) => setTimeout(resolve, AUDIO_WAIT_MS));
+    return Promise.race([readFileAudio(), patience]).then(() => {
+      if (!fileAudio) return mediaUrl;
+      autoDone.audio = true;
+      const idx = fileAudio.audio.length > 1 ? trackselect.pickAudio(fileAudio.audio, wantedAudio()) : -1;
+      if (idx < 0) return mediaUrl;
+      log.info('Áudio automático: faixa ' + idx + ' (' + fileAudio.audio[idx].lang + ')');
+      return openTrack(idx);
+    });
+  }
+
+  // The stream with one track didn't open: the file as it is, and the TV's own switch.
+  function refuseOneTrack() {
+    log.warn('Áudio: a TV não abriu o arquivo com uma faixa só');
+    oneTrackRefused = true;
+    oneTrack = null;
+    reopenAt(whereNow(), { src: mediaUrl });
+  }
+
+  function watchOneTrack() {
+    clearTimeout(oneTrackTimer);
+    if (oneTrack === null) return;
+    oneTrackTimer = setTimeout(() => alive && oneTrack !== null && videoEl.readyState < 1 && refuseOneTrack(), 25000);
+  }
+
+  // The position to come back to, also while a reopen is still on its way there.
+  function whereNow() {
+    return pendingStart > 0 ? pendingStart / 1000 + 1 : videoEl.currentTime;
+  }
+
+  function selectAudio(index) {
+    if (!canGiveOneTrack() || !fileAudio.audio[index]) return selectEmbeddedAudio(index);
+    // Already the right stream for it (what the TV was asked before the file was read doesn't count:
+    // it may have gone on with the first track).
+    if (trackselect.needsOwnStream(fileAudio.audio, index) ? oneTrack === index : oneTrack === null) {
+      if (currentAudio !== null && currentAudio !== index) selectEmbeddedAudio(index);
+      return;
+    }
+    const paused = videoEl.paused && hasPlayed;
+    const src = openTrack(index);
+    reopenAt(whereNow(), { src: src, paused: paused, message: t('Áudio: {lang}', { lang: langName(fileAudio.audio[index].lang) }) });
+  }
+
+  // The tracks as the file has them, else as the TV's own player lists them (Samsung does), else as
+  // the PC server read them.
   function audioTracks() {
     const native = videoEl.audioTracks;
     const out = [];
-    if (native && native.length) {
-      for (let i = 0; i < native.length; i++) out.push({ lang: lang.ofTrack(native[i].language, native[i].label), title: native[i].label || '', active: !!native[i].enabled });
+    if (fileAudio && !triedTranscode) {
+      let on = currentAudio;
+      // The file as it is: the TV says which one it plays, else it is the first.
+      if (on === null && native && native.length === fileAudio.audio.length) for (let i = 0; i < native.length && on === null; i++) if (native[i].enabled) on = i;
+      fileAudio.audio.forEach((tr, i) => out.push(Object.assign({}, tr, { active: i === (on || 0) })));
+    } else if (native && native.length) {
+      // Some files' languages the TV leaves out: the PC server's list has them.
+      const named = embedded && embedded.audio.length === native.length ? embedded.audio : [];
+      for (let i = 0; i < native.length; i++) {
+        const other = named[i] || {};
+        const title = native[i].label || other.label || '';
+        let code = lang.ofTrack(native[i].language, title);
+        if (!code || code === 'und') code = lang.ofTrack(other.lang, title);
+        out.push({ lang: code, title: title, active: !!native[i].enabled });
+      }
     } else if (embedded && embedded.audio.length) {
-      embedded.audio.forEach((tr, i) => out.push({ lang: lang.ofTrack(tr.lang, tr.label), title: tr.label || '', active: currentAudio === null ? i === 0 : currentAudio === i }));
+      embedded.audio.forEach((tr, i) =>
+        out.push({ lang: lang.ofTrack(tr.lang, tr.label), title: tr.label || '', format: tr.codec, channels: tr.channels, active: currentAudio === null ? i === 0 : currentAudio === i })
+      );
     }
     return out;
+  }
+
+  // Most wanted first: the language picked by hand for this title, then the one in Settings.
+  function wantedAudio() {
+    const choice = savedFor(AUDIO_CHOICES);
+    const wanted = lang.prefs(settings.audioLangs);
+    return choice ? [choice].concat(wanted.filter((x) => x !== choice)) : wanted;
   }
 
   // The language being heard, '' while it isn't known.
@@ -278,31 +401,44 @@ function PlayerView(opts) {
     return on && on.lang !== 'und' ? on.lang : '';
   }
 
-  // Once per video, as soon as the track list exists: the language picked by hand for this title,
-  // then the one in Settings.
+  // For a video that opened before its tracks were known. The TV may list them one at a time, or
+  // without their languages: the question stays open until every track has one, or the most wanted
+  // language is found.
   function autoPickAudio() {
     const list = audioTracks();
     if (autoDone.audio || !list.length) return;
-    autoDone.audio = true;
-    const choice = savedFor(AUDIO_CHOICES);
-    const wanted = lang.prefs(settings.audioLangs);
-    const idx = list.length > 1 ? trackselect.pickAudio(list, choice ? [choice].concat(wanted.filter((x) => x !== choice)) : wanted) : -1;
-    if (idx >= 0 && !list[idx].active) {
+    const wanted = wantedAudio();
+    const idx = trackselect.pickAudio(list, wanted);
+    if ((idx >= 0 && list[idx].lang === wanted[0]) || (list.length > 1 && list.every((tr) => tr.lang && tr.lang !== 'und'))) autoDone.audio = true;
+    if (idx >= 0 && (!list[idx].active || canGiveOneTrack())) {
       log.info('Áudio automático: faixa ' + idx + ' (' + list[idx].lang + ')');
-      selectEmbeddedAudio(idx);
+      selectAudio(idx);
     }
     autoPick(); // which subtitle is wanted depends on the language being heard
   }
 
-  // The TV lists the tracks a moment after playback starts. Where it doesn't list them at all, the
-  // PC server's list is read once, 20s in (its probe would compete with a torrent still starting).
+  // The TV lists the tracks a moment after playback starts. While they leave the question open, the
+  // helper's list decides when it comes, and the PC server's is read once, 20s in (its probe would
+  // compete with a torrent still starting).
   function scheduleAudioPick() {
+    const forUrl = mediaUrl;
+    const again = () => alive && hasPlayed && forUrl === mediaUrl && autoPickAudio();
     autoPickAudio();
-    [1500, 5000].forEach((ms) => setTimeout(() => alive && autoPickAudio(), ms));
+    [1500, 5000].forEach((ms) => setTimeout(again, ms));
+    if (!wantedAudio().length || fileAudio) return;
+    readFileAudio().then(again);
+    // The helper starts a moment after the app: asked once more, and its answer counts over a change
+    // the TV itself was asked for in the meantime.
     setTimeout(() => {
-      if (!alive || !hasPlayed || autoDone.audio || !server.isAvailable()) return;
-      if (!lang.prefs(settings.audioLangs).length && !savedFor(AUDIO_CHOICES)) return;
-      loadEmbeddedTracks().then(() => alive && autoPickAudio());
+      if (!alive || forUrl !== mediaUrl || fileAudio || audioByHand) return;
+      readFileAudio().then((file) => {
+        if (!file || audioByHand) return;
+        autoDone.audio = false;
+        again();
+      });
+    }, 12000);
+    setTimeout(() => {
+      if (alive && forUrl === mediaUrl && hasPlayed && !autoDone.audio && server.isAvailable()) loadEmbeddedTracks().then(again);
     }, 20000);
   }
 
@@ -460,7 +596,11 @@ function PlayerView(opts) {
         // A stalled video was reopened: the TV went back to the file's default audio track.
         const idx = audioAfterReopen;
         audioAfterReopen = null;
-        setTimeout(() => alive && forVideo === video && selectEmbeddedAudio(idx), 1500);
+        const ready = () => !!videoEl.audioTracks && videoEl.audioTracks.length > idx;
+        const opening = openings;
+        const restore = () => alive && forVideo === video && opening === openings && currentAudio === idx && selectEmbeddedAudio(idx);
+        // The TV lists the tracks a moment after the start, on some files later than that.
+        setTimeout(() => (ready() ? restore() : setTimeout(restore, 3500)), 1500);
       } else scheduleAudioPick();
       // Diagnostics: what the TV exposes for this file (tracks show up a little after the start).
       setTimeout(() => alive && probe.media(videoEl), 6000);
@@ -620,6 +760,12 @@ function PlayerView(opts) {
     const err = videoEl.error;
     log.warn('Erro de vídeo', err && err.code, mediaUrl);
     if (!alive) return;
+    if (oneTrack !== null) {
+      // It was playing: the connection broke, so the same stream once more. Else the TV won't have it.
+      if (!hasPlayed || Date.now() - oneTrackRetried < 60000) return refuseOneTrack();
+      oneTrackRetried = Date.now();
+      return reopenAt(whereNow());
+    }
     // Smart Choice: before giving up, try its next-best source.
     if (!hasPlayed && opts.fallbacks && opts.fallbacks.length) {
       stream = opts.fallbacks.shift();
@@ -960,6 +1106,10 @@ function PlayerView(opts) {
       /* not reported */
     }
     const preload = settings.embeddedPreload === false ? 'off' : s.quiet ? 'paused for this video' : preloadIndex !== null ? 'on' : 'no track to load';
+    rows.push({
+      label: 'Audio: ' + (oneTrack !== null ? 'only track #' + oneTrack + ', through the helper' : currentAudio !== null && !canGiveOneTrack() ? 'track #' + currentAudio + ' asked of the TV' : 'the file as it is'),
+      sub: 'file read by the helper: ' + fileaudio.status() + (oneTrackRefused ? ' · the TV refused the one-track stream' : ''),
+    });
     rows.push({ label: 'Subtitle pre-load: ' + preload });
     rows.push(syncRow());
     probe.stream(rows);
@@ -967,7 +1117,7 @@ function PlayerView(opts) {
 
   let audioAfterReopen = null; // audio track to put back once a reopened video plays again
   // how: { planned: a new connection every few GB (lib/streamrenew.js), paused: the viewer had
-  // paused, stay paused }.
+  // paused, stay paused, src: another address to open, message: what to tell the viewer }.
   function reopenAt(pos, how) {
     const planned = !!(how && how.planned);
     const paused = !!(how && how.paused);
@@ -977,10 +1127,13 @@ function PlayerView(opts) {
     pausedSince = 0;
     holdPaused = paused;
     if (!paused) showSpinner(true);
-    if (planned) toast(t('Abrindo uma conexão nova com o vídeo (a cada {n} GB)...', { n: renewEvery() / renew.GB }));
+    if (how && how.message) toast(how.message);
+    else if (planned) toast(t('Abrindo uma conexão nova com o vídeo (a cada {n} GB)...', { n: renewEvery() / renew.GB }));
     else toast(t('Reconectando ao vídeo...'));
     pendingStart = Math.max(0, pos - 1) * 1000;
-    const src = videoEl.currentSrc || mediaUrl;
+    const src = (how && how.src) || videoEl.currentSrc || mediaUrl;
+    const opening = ++openings;
+    clearTimeout(oneTrackTimer);
     try {
       videoEl.pause();
       videoEl.removeAttribute('src');
@@ -990,11 +1143,12 @@ function PlayerView(opts) {
     }
     // Reabre do zero: o ponto certo é aplicado no loadedmetadata e o play vem depois do seek.
     setTimeout(() => {
-      if (!alive) return;
+      if (!alive || opening !== openings) return;
       hasPlayed = false;
-      audioAfterReopen = currentAudio;
+      audioAfterReopen = canGiveOneTrack() ? null : currentAudio; // else the address itself has the track
       videoEl.autoplay = !paused;
       videoEl.src = src;
+      watchOneTrack();
       nativeOffDone = false;
       // Legenda embutida nativa precisa ser reaplicada no novo mediaId.
       if (currentSub.kind === 'embedded' && !currentSub.extracted) {
@@ -1024,6 +1178,8 @@ function PlayerView(opts) {
 
   function transcode() {
     triedTranscode = true;
+    oneTrack = null;
+    currentAudio = null;
     const base = server.baseUrl();
     const id = Math.random().toString(36).slice(2) + Date.now().toString(36);
     const q = ['mediaURL=' + encodeURIComponent(mediaUrl)];
@@ -1594,30 +1750,27 @@ function PlayerView(opts) {
   }
 
   function audioMenu() {
-    withTracks(openAudioMenu);
+    if (fileAudio || triedTranscode) return withTracks(openAudioMenu);
+    toast(t('Lendo as faixas do arquivo...'), 2500);
+    readFileAudio().then((file) => alive && (file ? openAudioMenu() : withTracks(openAudioMenu)));
   }
 
   function openAudioMenu() {
-    const native = videoEl.audioTracks;
-    let list = [];
-    if (native && native.length) {
-      for (let i = 0; i < native.length; i++) {
-        list.push({ label: langName(lang.ofTrack(native[i].language, native[i].label)) + (native[i].label ? ' · ' + native[i].label : ''), value: i, checked: native[i].enabled });
-      }
-    } else if (embedded && embedded.audio.length) {
-      list = embedded.audio.map((tr, i) => ({
-        label: langName(lang.ofTrack(tr.lang, tr.label)) + (tr.label ? ' · ' + tr.label : ''),
-        sub: [tr.codec, tr.channels ? t('{n} canais', { n: tr.channels }) : ''].filter(Boolean).join(' · '),
-        value: i,
-        checked: currentAudio === null ? i === 0 : currentAudio === i,
-      }));
-    }
+    const list = audioTracks().map((tr, i) => ({
+      label: langName(tr.lang) + (tr.title ? ' · ' + tr.title : ''),
+      sub: [tr.format, tr.channels ? t('{n} canais', { n: tr.channels }) : '', tr.mute ? t('a TV não toca este formato') : ''].filter(Boolean).join(' · '),
+      value: i,
+      checked: tr.active,
+    }));
     menu(t('Áudio'), list, {
       empty: server.isAvailable() ? t('Só uma faixa de áudio.') : t('Para listar as faixas, conecte o servidor do PC em Ajustes.'),
       onPick: (i) => {
         const picked = audioTracks()[i];
         if (picked && picked.lang && picked.lang !== 'und') rememberFor(AUDIO_CHOICES, picked.lang);
-        selectEmbeddedAudio(i);
+        autoDone.audio = true; // the viewer's pick stands
+        audioByHand = true;
+        selectAudio(i);
+        if (!canGiveOneTrack() && fileaudio.needsRestart()) toast(t('Se o som não mudar, reinicie a TV (segure o botão de ligar) e abra o app de novo.'), 6000);
         // A dub in the viewer's language needs no subtitles; the original language does.
         setTimeout(() => alive && autoPick(), 500);
       },
@@ -1916,6 +2069,7 @@ function PlayerView(opts) {
       clearInterval(statusTimer);
       clearTimeout(hideTimer);
       clearTimeout(seekCommitTimer);
+      clearTimeout(oneTrackTimer);
       disableEmbeddedSubs();
       asscanvas.stop();
       stopEmbLoaders(); // or the PC would go on downloading the film after it is closed

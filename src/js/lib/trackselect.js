@@ -54,12 +54,13 @@ export function pickSub(tracks, opts) {
 }
 
 // The audio track to play: index into tracks ([{ lang, title }]), or -1 to leave the file's choice
-// (no wanted language, or none of them in the file). Commentary and audio description never win.
+// (no wanted language, or none of them in the file). Commentary and audio description never win, nor
+// does a track in a format the TV can't play (mute).
 export function pickAudio(tracks, langs) {
   let best = -1;
   let bestRank = Infinity;
   (tracks || []).forEach((track, i) => {
-    if (titled(track.title, AUDIO_REJECT)) return;
+    if (track.mute || titled(track.title, AUDIO_REJECT)) return;
     const rank = (langs || []).indexOf(track.lang);
     if (rank >= 0 && rank < bestRank) {
       best = i;
@@ -67,6 +68,24 @@ export function pickAudio(tracks, langs) {
     }
   });
   return best;
+}
+
+// The TV plays a file's first audio track, whatever is asked of it. True when `index` is another
+// one, or when the file itself names a later track as its main one (a player may follow that).
+export function needsOwnStream(tracks, index) {
+  return index > 0 || (!!tracks[0] && !tracks[0].isDefault && tracks.some((tr) => tr.isDefault));
+}
+
+// The name of an audio format from a file's own code for it: "A_EAC3" (MKV), "ec-3" (MP4) -> "E-AC3".
+export function audioFormat(id) {
+  const c = String(id || '');
+  if (/^A_DTS|^dts/i.test(c)) return 'DTS';
+  if (/^A_(TRUEHD|MLP)|^mlpa/i.test(c)) return 'TrueHD';
+  if (/^A_EAC3|^ec-3/i.test(c)) return 'E-AC3';
+  if (/^A_AC3|^ac-3/i.test(c)) return 'AC3';
+  if (/^A_AAC|^mp4a/i.test(c)) return 'AAC';
+  if (/^A_PCM|^[st]owt|^[li]pcm/i.test(c)) return 'PCM';
+  return c.replace(/^A_/, '');
 }
 
 // Sources whose only sound is a format Samsung TVs don't decode (DTS, TrueHD): they play silent.

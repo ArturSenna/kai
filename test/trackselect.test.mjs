@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { pickSub, pickAudio, isForcedSub, unplayableAudio } from '../src/js/lib/trackselect.js';
+import { pickSub, pickAudio, isForcedSub, unplayableAudio, needsOwnStream, audioFormat } from '../src/js/lib/trackselect.js';
 
 const addon = (lang, extra) => Object.assign({ source: 'addon', lang, title: '' }, extra);
 const emb = (lang, title, extra) => Object.assign({ source: 'embedded', lang, title: title || '' }, extra);
@@ -103,4 +103,23 @@ test('unplayableAudio: DTS / TrueHD with nothing playable next to it', () => {
   assert.equal(unplayableAudio('Movie.720p.HDTS.x264'), '');
   assert.equal(unplayableAudio(''), '');
   assert.equal(unplayableAudio(null), '');
+});
+
+test('pickAudio: a track the TV can\'t play never wins', () => {
+  const tracks = [{ lang: 'en', title: 'TrueHD 7.1', mute: true }, { lang: 'en', title: 'AC3 5.1' }, { lang: 'pt-br', title: '', mute: true }];
+  assert.equal(pickAudio(tracks, ['en']), 1);
+  assert.equal(pickAudio(tracks, ['pt-br', 'en']), 1);
+  assert.equal(pickAudio(tracks, ['pt-br']), -1);
+});
+
+test('needsOwnStream: any track but the first, or when the file names a later one as its main', () => {
+  const first = [{ isDefault: true }, { isDefault: false }];
+  assert.equal(needsOwnStream(first, 0), false);
+  assert.equal(needsOwnStream(first, 1), true);
+  assert.equal(needsOwnStream([{ isDefault: false }, { isDefault: true }], 0), true);
+  assert.equal(needsOwnStream([{ isDefault: false }, { isDefault: false }], 0), false);
+});
+
+test('audioFormat: names from MKV and MP4 codes', () => {
+  assert.deepEqual(['A_EAC3', 'ec-3', 'A_AC3', 'A_DTS', 'dtsc', 'A_TRUEHD', 'A_AAC', 'mp4a', 'A_OPUS', ''].map(audioFormat), ['E-AC3', 'E-AC3', 'AC3', 'DTS', 'DTS', 'TrueHD', 'AAC', 'AAC', 'OPUS', '']);
 });
