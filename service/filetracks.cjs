@@ -2,10 +2,14 @@
 //
 // Samsung's web player lists a file's audio tracks and accepts a change of track, but on many files
 // it goes on playing the first one (Plex and Jellyfin met the same thing). So the TV is given a file
-// whose only audio track is the wanted one: this reads the file's header, and passes the file on with
-// the other audio tracks labelled as something a player skips. The new label takes the same room as
-// the old one (two bytes per track in an MKV, four in an MP4), so nothing in the file moves: sizes,
-// the seek index and every other byte stay as they are. Nothing is converted, the PC is not needed.
+// whose first audio track is the wanted one: this reads the file's header, and passes the file on
+// with a header changed in place. Nothing else moves: sizes, the seek index and the film itself stay
+// as they are. Nothing is converted, the PC is not needed.
+//   MKV: the audio tracks' entries in the track list change places, the wanted one in front. The file
+//   stays an ordinary one, as if it had been made in that order (what people do by hand with
+//   MKVToolNix for Samsung TVs). Until fork.11 the other tracks were given a type players skip
+//   instead: the user's TV (2023, Tizen 7) refused those files, though FFmpeg and GStreamer take them.
+//   MP4: the other audio tracks are labelled as free space.
 //
 // Runs on the TV's old Node.js, so plain ES5.
 'use strict';
@@ -22,8 +26,8 @@ var MAX_TRACKS_ELEMENT = 8 * 1024 * 1024;
 
 // ---------- Reading the header ----------
 // read(offset, length, cb(err, buffer)): the buffer is shorter at the end of the file.
-// cb(err, { kind, audio: [{ lang, title, codec, channels, isDefault, hide, keep }] }), where hide and
-// keep are the changes ([{ at, bytes }]) that hide the track, or make sure it is played.
+// cb(err, { kind, audio: [{ lang, title, codec, channels, isDefault, ... }], ... }); the rest is what
+// patchesFor() needs.
 function readTracks(read, cb) {
   read(0, 64, function (err, head) {
     if (err) return cb(err);
@@ -145,13 +149,14 @@ function readMkv(read, cb) {
     read(e.data, e.size, function (err, buf) {
       if (err) return cb(err);
       if (buf.length < e.size) return cb(new Error('the MKV track list is cut short'));
-      var out = { kind: 'mkv', audio: [], always: [] };
+      // always: the list's checksum would no longer be right: it becomes padding.
+      // entries: the list, piece by piece: { audio: position in out.audio or -1, at, bytes }.
+      var out = { kind: 'mkv', audio: [], always: [], entries: [] };
       try {
         children(buf, e.data, function (entry, body) {
-          // The list's checksum would no longer be right: it becomes padding too.
           if (entry.id === 0xbf) out.always.push({ at: entry.at, bytes: [0xec] });
-          if (entry.id !== 0xae) return;
-          var tr = mkvTrack(entry, body);
+          var tr = entry.id === 0xae ? mkvTrack(entry, body) : null;
+          out.entries.push({ audio: tr ? out.audio.length : -1, at: entry.at, bytes: buf.slice(entry.at - e.data, entry.data - e.data + entry.size) });
           if (tr) out.audio.push(tr);
         });
       } catch (x) {
@@ -164,28 +169,31 @@ function readMkv(read, cb) {
   at(0);
 }
 
-// To hide a track its entry stays, with another type ("control") and its sound settings turned into
-// padding. Tried on FFmpeg and GStreamer, the two readers TVs are built on: with the whole entry
-// gone FFmpeg stumbles over the track's data and loses the rest with it, and with only the type
-// changed GStreamer still plays the track because of its sound settings.
+// first, later: what to change in the entry itself when its track is put first or comes later,
+// [{ off: from the start of the entry, byte }]. The file's main track is the first one then.
 function mkvTrack(entry, body) {
   var type = 0;
   var lang = 'eng'; // the format's default, left out of the file
   var tag = ''; // the newer, more exact code ("pt-BR")
-  var tr = { lang: '', title: '', codec: '', channels: 1, isDefault: true, hide: [], keep: [] };
+  var tr = { lang: '', title: '', codec: '', channels: 1, isDefault: true, first: [], later: [] };
+  var change = function (list, at, byte) { list.push({ off: at - entry.at, byte: byte }); };
   children(body, entry.data, function (e, v) {
-    if (e.id === 0x83) {
-      type = uint(v);
-      tr.hide.push({ at: e.data + e.size - 1, bytes: [0x20] });
-    } else if (e.id === 0xbf) tr.hide.push({ at: e.at, bytes: [0xec] }); // the entry's own checksum
-    else if (e.id === 0x22b59c) lang = text(v);
+    if (e.id === 0x83) type = uint(v);
+    else if (e.id === 0xbf) {
+      change(tr.first, e.at, 0xec); // the entry's own checksum
+      change(tr.later, e.at, 0xec);
+    } else if (e.id === 0x22b59c) lang = text(v);
     else if (e.id === 0x22b59d) tag = text(v);
     else if (e.id === 0x536e) tr.title = text(v);
     else if (e.id === 0x86) tr.codec = text(v);
-    else if (e.id === 0x88) tr.isDefault = uint(v) !== 0;
-    else if (e.id === 0xb9 && e.size > 0 && uint(v) === 0) tr.keep.push({ at: e.data + e.size - 1, bytes: [1] }); // marked "disabled"
+    else if (e.id === 0x88) {
+      tr.isDefault = uint(v) !== 0;
+      if (e.size > 0) {
+        change(tr.first, e.data + e.size - 1, 1);
+        change(tr.later, e.data + e.size - 1, 0);
+      }
+    } else if (e.id === 0xb9 && e.size > 0 && uint(v) === 0) change(tr.first, e.data + e.size - 1, 1); // marked "disabled"
     else if (e.id === 0xe1) {
-      tr.hide.push({ at: e.at, bytes: [0xec] });
       children(v, e.data, function (a, n) {
         if (a.id === 0x9f) tr.channels = uint(n);
       });
@@ -330,8 +338,10 @@ function mp4Track(read, trak, cb) {
 }
 
 // ---------- The changes ----------
-// What has to change in the file for `keep` (a position in file.audio) to be its only audio track.
+// What has to change in the file for a player that takes the first audio track to play `keep` (a
+// position in file.audio): [{ at, bytes }].
 function patchesFor(file, keep) {
+  if (file.kind === 'mkv') return file.always.concat([reordered(file, keep)]);
   var out = file.always.concat(file.audio[keep].keep);
   file.audio.forEach(function (tr, i) {
     if (i !== keep) out = out.concat(tr.hide);
@@ -339,13 +349,34 @@ function patchesFor(file, keep) {
   return out;
 }
 
+// The part of an MKV's track list from its first audio entry to its last, with `keep` in front of the
+// other audio tracks. Whatever stands between them stays in its place in the order.
+function reordered(file, keep) {
+  var order = [keep];
+  var from = -1;
+  var to = 0;
+  file.audio.forEach(function (tr, i) { if (i !== keep) order.push(i); });
+  file.entries.forEach(function (e, i) {
+    if (e.audio < 0) return;
+    if (from < 0) from = i;
+    to = i;
+  });
+  var parts = file.entries.slice(from, to + 1).map(function (e) {
+    if (e.audio < 0) return e.bytes;
+    var i = order.shift();
+    var bytes = Buffer.concat([file.entries.filter(function (x) { return x.audio === i; })[0].bytes]); // a copy
+    file.audio[i][i === keep ? 'first' : 'later'].forEach(function (c) { bytes[c.off] = c.byte; });
+    return bytes;
+  });
+  return { at: file.entries[from].at, bytes: Buffer.concat(parts) };
+}
+
 // Applies them to a piece of the file that starts at `offset`. Changes `buf` itself.
 function applyPatches(buf, offset, patches) {
   for (var i = 0; i < patches.length; i++) {
-    for (var j = 0; j < patches[i].bytes.length; j++) {
-      var p = patches[i].at + j - offset;
-      if (p >= 0 && p < buf.length) buf[p] = patches[i].bytes[j];
-    }
+    var at = patches[i].at;
+    var end = Math.min(at + patches[i].bytes.length, offset + buf.length);
+    for (var p = Math.max(at, offset); p < end; p++) buf[p - offset] = patches[i].bytes[p - at];
   }
   return buf;
 }
@@ -524,7 +555,7 @@ function list(url, agent, cb) {
 }
 
 // The file read ahead (readahead.cjs), for the TV's own player: /api/stream/<id>/<track>/<any name>.
-// track: the only audio track to leave in it, or "all" for the file as it is.
+// track: the audio track the player should play (put first, see above), or "all" for the file as it is.
 function stream(req, res, pathname) {
   var m = /^\/api\/stream\/([0-9a-f]+)\/(\d+|all)\//.exec(pathname) || [];
   var file = byId(m[1]);
@@ -550,7 +581,7 @@ function byId(id) {
   return files.filter(function (f) { return f.id === id; })[0];
 }
 
-// The file with one audio track: /api/play/<id>/<track>/<any name>. For the TV's own player, when
+// The file with that audio track put first: /api/play/<id>/<track>/<any name>. For the TV's own player, when
 // the film comes from the home network (a torrent on the PC), where reading ahead gains nothing.
 // All of it comes through here, also the parts after the last change: Chromium refuses a video whose
 // parts come from two hosts, so a player can't be sent on to the file's own host after a seek.

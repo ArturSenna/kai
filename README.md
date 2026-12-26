@@ -15,9 +15,10 @@ features to Tizen, fully controlled with the Samsung remote.
 >   language is picked, no subtitles come on when the audio is already in your language (only forced
 >   ones), and signs/songs or commentary tracks are never picked.
 > - **Audio tracks that really change**: Samsung's web player often keeps playing a file's first
->   track whatever is picked, so the app's helper on the TV hands it the same MKV/MP4 with only the
->   wanted track visible. Nothing is converted and no PC is needed. After updating, restart the TV
->   once (hold the power button) so the new helper is loaded.
+>   track whatever is picked, so the app's helper on the TV hands it the same MKV/MP4 with the
+>   wanted track put first. If the TV won't take that, its own switch is used in the way it does
+>   work (to another track and back, once the film plays). Nothing is converted and no PC is needed.
+>   After updating, restart the TV once (hold the power button) so the new helper is loaded.
 > - **Built-in (MKV) subtitles** through [stremio-service](https://github.com/Stremio/stremio-service/releases)
 >   on a PC: Samsung's player doesn't expose them, so the PC extracts them as text.
 > - **ASS/SSA subtitles** drawn with their own fonts, colours and positions

@@ -13,7 +13,8 @@ function yn(x) {
 
 export function environment() {
   const ua = navigator.userAgent || '';
-  const chrome = (ua.match(/Chrom(?:e|ium)\/(\d+)/) || [])[1] || '?';
+  // Samsung TVs give the bare number: "... 94.0.4606.31/7.0 TV Safari/537.36".
+  const chrome = (ua.match(/Chrom(?:e|ium)\/(\d+)/) || ua.match(/ (\d+)\.\d+\.\d+\.\d+\/[\d.]+ TV Safari/) || [])[1] || '?';
   let tizenVersion = '';
   try {
     tizenVersion = window.tizen.systeminfo.getCapability('http://tizen.org/feature/platform.version');

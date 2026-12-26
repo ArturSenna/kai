@@ -1961,7 +1961,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
         var nativeIterator = IterablePrototype[ITERATOR] || IterablePrototype["@@iterator"] || DEFAULT && IterablePrototype[DEFAULT];
         var defaultIterator = !BUGGY_SAFARI_ITERATORS && nativeIterator || getIterationMethod(DEFAULT);
         var anyNativeIterator = NAME === "Array" ? IterablePrototype.entries || nativeIterator : nativeIterator;
-        var CurrentIteratorPrototype, methods, KEY3;
+        var CurrentIteratorPrototype, methods, KEY4;
         if (anyNativeIterator) {
           CurrentIteratorPrototype = getPrototypeOf(anyNativeIterator.call(new Iterable()));
           if (CurrentIteratorPrototype !== Object.prototype && CurrentIteratorPrototype.next) {
@@ -1992,9 +1992,9 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
             keys: IS_SET ? defaultIterator : getIterationMethod(KEYS),
             entries: getIterationMethod(ENTRIES)
           };
-          if (FORCED2) for (KEY3 in methods) {
-            if (BUGGY_SAFARI_ITERATORS || INCORRECT_VALUES_NAME || !(KEY3 in IterablePrototype)) {
-              defineBuiltIn(IterablePrototype, KEY3, methods[KEY3]);
+          if (FORCED2) for (KEY4 in methods) {
+            if (BUGGY_SAFARI_ITERATORS || INCORRECT_VALUES_NAME || !(KEY4 in IterablePrototype)) {
+              defineBuiltIn(IterablePrototype, KEY4, methods[KEY4]);
             }
           } else $({
             target: NAME,
@@ -6961,6 +6961,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
     ok: false,
     audio: false,
     stream: false,
+    order: false,
     ip: "",
     at: 0
   };
@@ -6977,6 +6978,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
           ok: !!(info2 && info2.relay),
           audio: !!(info2 && info2.audio),
           stream: !!(info2 && info2.stream),
+          order: !!(info2 && info2.order),
           ip: info2 && info2.ip || "",
           at: Date.now()
         };
@@ -6985,6 +6987,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
           ok: false,
           audio: false,
           stream: false,
+          order: false,
           ip: "",
           at: Date.now()
         };
@@ -7000,6 +7003,9 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
   }
   function hasAudio() {
     return state.ok && state.audio;
+  }
+  function hasOrder() {
+    return state.ok && state.order;
   }
   function tvIp() {
     return state.ip;
@@ -7405,19 +7411,19 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
     });
     return out;
   }
-  function catalogTitle(entry) {
+  function catalogTitle(entry2) {
     var typeName = {
       movie: t("Filmes"),
       series: t("Séries"),
       anime: t("Animes"),
       channel: t("Canais"),
       tv: "TV"
-    }[entry.catalog.type] || entry.catalog.type;
-    var name = entry.catalog.name || entry.catalog.id;
+    }[entry2.catalog.type] || entry2.catalog.type;
+    var name = entry2.catalog.name || entry2.catalog.id;
     return name + " · " + typeName;
   }
-  function fetchCatalog(entry, extra) {
-    return cachedJSON(url(entry.addon, "catalog", entry.catalog.type, entry.catalog.id, extra), 15 * 6e4, {
+  function fetchCatalog(entry2, extra) {
+    return cachedJSON(url(entry2.addon, "catalog", entry2.catalog.type, entry2.catalog.id, extra), 15 * 6e4, {
       timeout: 12e3
     }).then(function (r) {
       return r && r.metas || [];
@@ -9211,7 +9217,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
   }
   function environment() {
     var ua = navigator.userAgent || "";
-    var chrome = (ua.match(/Chrom(?:e|ium)\/(\d+)/) || [])[1] || "?";
+    var chrome = (ua.match(/Chrom(?:e|ium)\/(\d+)/) || ua.match(/ (\d+)\.\d+\.\d+\.\d+\/[\d.]+ TV Safari/) || [])[1] || "?";
     var tizenVersion = "";
     try {
       tizenVersion = window.tizen.systeminfo.getCapability("http://tizen.org/feature/platform.version");
@@ -9339,6 +9345,38 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
     return index > 0 || !!tracks2[0] && !tracks2[0].isDefault && tracks2.some(function (tr) {
       return tr.isDefault;
     });
+  }
+  function streamOrder(count, first) {
+    var out = [];
+    for (var i = 0; i < count; i++) if (i !== first) out.push(i);
+    return first === null || first === void 0 ? out : [first].concat(out);
+  }
+  function placeOnTv(tv, tracks2, first, index) {
+    var known = function known(code) {
+      return code && code !== "und" ? base(code) : "";
+    };
+    var agrees = function agrees(order2) {
+      return order2.length === tv.length && order2.every(function (n, i) {
+        return !known(tv[i].lang) || !known(tracks2[n].lang) || known(tv[i].lang) === known(tracks2[n].lang);
+      });
+    };
+    var playable = function playable(order2) {
+      return order2.filter(function (n) {
+        return !tracks2[n].mute;
+      });
+    };
+    var ours = streamOrder(tracks2.length, first);
+    var plain = streamOrder(tracks2.length, null);
+    var order = [ours, playable(ours), plain, playable(plain)].filter(agrees)[0];
+    if (order) return order.indexOf(index);
+    var same = function same(list2) {
+      return list2.map(function (tr, i) {
+        return known(tr.lang) === known(tracks2[index].lang) ? i : -1;
+      }).filter(function (i) {
+        return i >= 0;
+      });
+    };
+    return known(tracks2[index].lang) && same(tv).length === 1 && same(tracks2).length === 1 ? same(tv)[0] : -1;
   }
   function audioFormat(id) {
     var c = String(id || "");
@@ -10533,7 +10571,10 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
     });
   }
   function needsRestart() {
-    return isTizen() && !missing() && !hasAudio();
+    return isTizen() && !missing() && !hasOrder();
+  }
+  function canOrder() {
+    return hasOrder();
   }
   function status4() {
     return last2;
@@ -10593,6 +10634,40 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
       });
     }
     return out;
+  }
+
+  // src/js/lib/tvtrials.js
+  var KEY3 = "tvTrials";
+  var VERSION = 12;
+  var REFUSALS = 2;
+  var WEEK_MS = 7 * 24 * 3600 * 1e3;
+  function entry(record2, kind) {
+    var e = record2 && record2[kind];
+    return e && e.v === VERSION ? e : {
+      v: VERSION,
+      no: 0,
+      yes: 0,
+      at: 0
+    };
+  }
+  function worthTrying(record2, kind, now) {
+    var e = entry(record2, kind);
+    return e.no < REFUSALS || now - e.at > WEEK_MS;
+  }
+  function after(record2, kind, played, now) {
+    var e = entry(record2, kind);
+    var out = Object.assign({}, record2);
+    out[kind] = {
+      v: VERSION,
+      no: played ? 0 : e.no + 1,
+      yes: e.yes + (played ? 1 : 0),
+      at: now
+    };
+    return out;
+  }
+  function describe2(record2, kind) {
+    var e = entry(record2, kind);
+    return e.yes || e.no ? "played " + e.yes + " times" + (e.no ? ", then refused " + e.no : "") : "not tried yet";
   }
 
   // src/js/lib/sourcesubs.js
@@ -10861,7 +10936,8 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
   // src/js/views/player.js
   var HIDE_MS = 5e3;
   var SAVE_MS = 15e3;
-  var steadyRefused = false;
+  var TV_SWITCH_AFTER_MS = 2500;
+  var TV_SWITCH_STEP_MS = 800;
   function openPlayer(opts) {
     push(PlayerView(opts));
   }
@@ -10990,14 +11066,14 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
     var fileAudioAsked = null;
     var helperFile = null;
     var fed = false;
-    var refusedFed = false;
+    var refused = [];
     var steadyOff = false;
     var steadyState = null;
     var steadyJudge = Judge();
-    var oneTrack = null;
-    var oneTrackRefused = false;
-    var oneTrackTimer = null;
-    var oneTrackRetried = 0;
+    var ownTrack = null;
+    var trackRefused = false;
+    var helperTimer = null;
+    var helperRetried = 0;
     var audioByHand = false;
     var openings = 0;
     var seriesInfo = function seriesInfo() {
@@ -11038,15 +11114,17 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
       fileAudioAsked = null;
       helperFile = null;
       fed = false;
-      refusedFed = false;
+      refused = [];
       steadyOff = false;
       steadyState = null;
       steadyJudge = Judge();
-      oneTrack = null;
-      oneTrackRefused = false;
-      oneTrackRetried = 0;
+      ownTrack = null;
+      trackRefused = false;
+      helperRetried = 0;
       audioByHand = false;
-      clearTimeout(oneTrackTimer);
+      tvSwitches++;
+      tvAsked = "";
+      clearInterval(helperTimer);
       audioAfterReopen = null;
       var opening = ++openings;
       autoSub = {
@@ -11177,21 +11255,27 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
       }
       return fileAudioAsked;
     }
-    function canGiveOneTrack() {
-      return !!fileAudio && !triedTranscode && !oneTrackRefused;
+    function canGiveTrack() {
+      return !!fileAudio && !triedTranscode && !trackRefused && canOrder() && worthTrying2("track");
     }
     function openTrack(index) {
       currentAudio = index;
-      oneTrack = needsOwnStream(fileAudio.audio, index) ? index : null;
+      ownTrack = needsOwnStream(fileAudio.audio, index) ? index : null;
       return addressNow();
     }
+    function worthTrying2(kind) {
+      return worthTrying(get(KEY3, {}), kind, Date.now());
+    }
+    function noteTrial(kind, played) {
+      set(KEY3, after(get(KEY3, {}), kind, played, Date.now()));
+    }
     function maySteady() {
-      return !viaServer && !triedTranscode && !steadyOff && !steadyRefused && settings().steadyStream !== false && eligible(mediaUrl);
+      return !viaServer && !triedTranscode && !steadyOff && worthTrying2("all") && settings().steadyStream !== false && eligible(mediaUrl);
     }
     function addressNow() {
       fed = !!helperFile && helperFile.stream && maySteady();
-      if (fed) return steadyAddress(helperFile, oneTrack);
-      return oneTrack === null ? mediaUrl : address(fileAudio, oneTrack);
+      if (fed) return steadyAddress(helperFile, ownTrack);
+      return ownTrack === null ? mediaUrl : address(fileAudio, ownTrack);
     }
     function addressToOpen() {
       if (!wantedAudio().length && !maySteady()) return Promise.resolve(mediaUrl);
@@ -11203,34 +11287,56 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
         autoDone.audio = true;
         var idx = fileAudio.audio.length > 1 ? pickAudio(fileAudio.audio, wantedAudio()) : -1;
         if (idx < 0) return addressNow();
+        if (!canGiveTrack()) {
+          audioAfterReopen = needsOwnStream(fileAudio.audio, idx) ? idx : null;
+          currentAudio = idx;
+          return addressNow();
+        }
         log.info("Áudio automático: faixa " + idx + " (" + fileAudio.audio[idx].lang + ")");
         return openTrack(idx);
       });
     }
     function throughHelper() {
-      return oneTrack !== null || fed;
+      return ownTrack !== null || fed;
     }
-    function refuseHelper() {
-      log.warn("A TV não abriu o vídeo pelo ajudante" + (oneTrack !== null ? " (uma faixa de áudio)" : ""));
-      if (oneTrack !== null) oneTrackRefused = true;
-      oneTrack = null;
-      refusedFed = fed && videoEl.readyState < 1;
-      steadyOff = true;
+    function refuseHelper(how, detail) {
+      var kind = ownTrack !== null ? "track" : "all";
+      log.warn("A TV não abriu o vídeo pelo ajudante (" + kind + "): " + (how || "sem dados"));
+      if (how) {
+        var entry2 = {
+          kind: kind,
+          how: how,
+          asked: "",
+          detail: detail || ""
+        };
+        refused.push(entry2);
+        if (fed) askSteady().then(function () {
+          return steadyState && (entry2.asked = "asked the helper " + steadyState.asked + " times, took " + Math.round(steadyState.taken / 1024) + " KB");
+        });
+      }
+      if (ownTrack !== null) trackRefused = true;
+      if (!how || ownTrack === null) steadyOff = true;
+      ownTrack = null;
       reopenAt(whereNow());
     }
+    var HEADER_MS = 15e3;
+    var DATA_MS = 25e3;
     function watchHelper() {
-      clearTimeout(oneTrackTimer);
+      clearInterval(helperTimer);
       if (!throughHelper()) return;
-      oneTrackTimer = setTimeout(function () {
-        return alive && throughHelper() && videoEl.readyState < 3 && refuseHelper();
-      }, 25e3);
+      var opened = Date.now();
+      helperTimer = setInterval(function () {
+        if (!alive || !throughHelper() || videoEl.readyState >= 3) return clearInterval(helperTimer);
+        var waited = Date.now() - opened;
+        if (videoEl.readyState < 1 && waited >= HEADER_MS) refuseHelper("no answer in " + HEADER_MS / 1e3 + " s");else if (waited >= DATA_MS) refuseHelper("");
+      }, 500);
     }
     function whereNow() {
       return pendingStart > 0 ? pendingStart / 1e3 + 1 : videoEl.currentTime;
     }
-    function selectAudio(index) {
-      if (!canGiveOneTrack() || !fileAudio.audio[index]) return selectEmbeddedAudio(index);
-      if (needsOwnStream(fileAudio.audio, index) ? oneTrack === index : oneTrack === null) {
+    function selectAudio(index, again) {
+      if (!canGiveTrack() || !fileAudio.audio[index] || again) return selectEmbeddedAudio(index);
+      if (needsOwnStream(fileAudio.audio, index) ? ownTrack === index : ownTrack === null) {
         if (currentAudio !== null && currentAudio !== index) selectEmbeddedAudio(index);
         return;
       }
@@ -11304,7 +11410,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
       if (idx >= 0 && list2[idx].lang === wanted[0] || list2.length > 1 && list2.every(function (tr) {
         return tr.lang && tr.lang !== "und";
       })) autoDone.audio = true;
-      if (idx >= 0 && (!list2[idx].active || canGiveOneTrack())) {
+      if (idx >= 0 && (!list2[idx].active || canGiveTrack())) {
         log.info("Áudio automático: faixa " + idx + " (" + list2[idx].lang + ")");
         selectAudio(idx);
       }
@@ -11483,27 +11589,25 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
     videoEl.addEventListener("playing", function () {
       if (!hasPlayed) {
         watch.disrupted(Date.now());
-        var forVideo = video;
+        playedAt = Date.now();
+        if (throughHelper()) noteTrial(ownTrack !== null ? "track" : "all", true);
+        refused.filter(function (r) {
+          return !r.noted;
+        }).forEach(function (r) {
+          r.noted = true;
+          noteTrial(r.kind, false);
+        });
         if (audioAfterReopen !== null) {
           var idx = audioAfterReopen;
           audioAfterReopen = null;
-          var ready2 = function ready2() {
-            return !!videoEl.audioTracks && videoEl.audioTracks.length > idx;
-          };
-          var opening = openings;
-          var restore = function restore() {
-            return alive && forVideo === video && opening === openings && currentAudio === idx && selectEmbeddedAudio(idx);
-          };
-          setTimeout(function () {
-            return ready2() ? restore() : setTimeout(restore, 3500);
-          }, 1500);
+          selectEmbeddedAudio(idx);
         } else scheduleAudioPick();
+        if (ownTrack !== null) checkOwnTrack();
         setTimeout(function () {
           return alive && media(videoEl);
         }, 6e3);
       }
       hasPlayed = true;
-      if (refusedFed && !fed) steadyRefused = true;
       refreshPreload();
       showSpinner(false);
       message("");
@@ -11653,8 +11757,8 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
       log.warn("Erro de vídeo", err && err.code, mediaUrl);
       if (!alive) return;
       if (throughHelper()) {
-        if (!hasPlayed || Date.now() - oneTrackRetried < 6e4) return refuseHelper();
-        oneTrackRetried = Date.now();
+        if (!hasPlayed || Date.now() - helperRetried < 6e4) return refuseHelper("error " + (err ? err.code : "?"), err && err.message ? String(err.message).slice(0, 80) : "");
+        helperRetried = Date.now();
         return reopenAt(whereNow());
       }
       if (!hasPlayed && opts.fallbacks && opts.fallbacks.length) {
@@ -11967,8 +12071,8 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
         return rows2.push(r);
       });
       if (!fed) rows2.push({
-        label: "Read ahead: " + (steadyOff || steadyRefused ? "given up for this video" : settings().steadyStream === false ? "off" : "not in use"),
-        sub: "file read by the helper: " + status4()
+        label: "Read ahead: " + (steadyOff ? "given up for this video" : !worthTrying2("all") ? "left out, this TV refused it" : settings().steadyStream === false ? "off" : "not in use"),
+        sub: "file read by the helper: " + status4() + " · read ahead: " + describe2(get(KEY3, {}), "all")
       });
       var every = renewEvery();
       var perSec = rate(fileBytes(stream2), videoEl.duration);
@@ -11985,8 +12089,14 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
       } catch (e) {}
       var preload = settings2.embeddedPreload === false ? "off" : s.quiet ? "paused for this video" : preloadIndex !== null ? "on" : "no track to load";
       rows2.push({
-        label: "Audio: " + (oneTrack !== null ? "only track #" + oneTrack + ", through the helper" : currentAudio !== null && !canGiveOneTrack() ? "track #" + currentAudio + " asked of the TV" : "the file as it is"),
-        sub: "file read by the helper: " + status4() + (oneTrackRefused ? " · the TV refused the one-track stream" : "")
+        label: "Audio: " + (ownTrack !== null ? "track #" + ownTrack + " put first by the helper" : tvAsked ? "track #" + currentAudio + " asked of the TV · " + tvAsked : currentAudio !== null ? "track #" + currentAudio : "the file as it is"),
+        sub: "file read by the helper: " + status4() + " · track put first: " + (canOrder() ? describe2(get(KEY3, {}), "track") : "needs a TV restart")
+      });
+      refused.forEach(function (r) {
+        return rows2.push({
+          label: "Refused by the TV: " + (r.kind === "track" ? "the track put first" : "the film read ahead") + " · " + r.how,
+          sub: [r.asked, r.detail].filter(Boolean).join(" · ")
+        });
       });
       rows2.push({
         label: "Subtitle pre-load: " + preload
@@ -12009,7 +12119,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
       pendingStart = Math.max(0, pos - 1) * 1e3;
       var src = how && how.src || (triedTranscode ? videoEl.currentSrc : addressNow());
       var opening = ++openings;
-      clearTimeout(oneTrackTimer);
+      clearInterval(helperTimer);
       try {
         videoEl.pause();
         videoEl.removeAttribute("src");
@@ -12018,7 +12128,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
       setTimeout(function () {
         if (!alive || opening !== openings) return;
         hasPlayed = false;
-        audioAfterReopen = canGiveOneTrack() ? null : currentAudio;
+        audioAfterReopen = canGiveTrack() ? null : currentAudio;
         videoEl.autoplay = !paused;
         videoEl.src = src;
         watchHelper();
@@ -12060,7 +12170,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
     }
     function transcode() {
       triedTranscode = true;
-      oneTrack = null;
+      ownTrack = null;
       fed = false;
       currentAudio = null;
       var base2 = baseUrl();
@@ -12185,12 +12295,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
     }
     function selectEmbeddedAudio(index) {
       var native = videoEl.audioTracks;
-      if (native && native.length > index) {
-        for (var i = 0; i < native.length; i++) native[i].enabled = i === index;
-        currentAudio = index;
-        watch.disrupted(Date.now());
-        return;
-      }
+      if (native && (native.length > index || isTizen())) return tvSwitch(index);
       var id = mediaId();
       if (!id || !hasLuna()) return toast(t("Troca de áudio indisponível agora."));
       luna("luna://com.webos.media", "selectTrack", {
@@ -12204,6 +12309,54 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
           msg: e.message
         }));
       });
+    }
+    var playedAt = 0;
+    var tvSwitches = 0;
+    var tvAsked = "";
+    function tvPlace(index) {
+      var tv = [];
+      for (var i = 0; i < videoEl.audioTracks.length; i++) tv.push({
+        lang: ofTrack(videoEl.audioTracks[i].language, videoEl.audioTracks[i].label)
+      });
+      if (!fileAudio || !fileAudio.audio[index]) return index < tv.length ? index : -1;
+      return placeOnTv(tv, fileAudio.audio, ownTrack, index);
+    }
+    function tvSwitch(index) {
+      currentAudio = index;
+      var mine = ++tvSwitches;
+      var opening = openings;
+      var still = function still() {
+        return alive && mine === tvSwitches && opening === openings && !!videoEl.audioTracks;
+      };
+      var only = function only(n) {
+        for (var i = 0; i < videoEl.audioTracks.length; i++) videoEl.audioTracks[i].enabled = i === n;
+        watch.disrupted(Date.now());
+      };
+      tvAsked = "waiting to ask";
+      var waits = 0;
+      var _go = function go() {
+        if (!still()) return;
+        var n = tvPlace(index);
+        if (!moving() || Date.now() - playedAt < TV_SWITCH_AFTER_MS || videoEl.audioTracks.length < 2 || n < 0) {
+          if (!moving() || ++waits < 60) setTimeout(_go, 500);else tvAsked = "not found in its list of " + videoEl.audioTracks.length;
+          return;
+        }
+        only(n === 0 ? 1 : 0);
+        setTimeout(function () {
+          if (!still()) return;
+          only(n);
+          tvAsked = "as its #" + n + ", there and back";
+          log.info("Áudio: pedido à TV, faixa " + n + " de " + videoEl.audioTracks.length);
+        }, TV_SWITCH_STEP_MS);
+      };
+      _go();
+    }
+    function checkOwnTrack() {
+      var opening = openings;
+      setTimeout(function () {
+        if (!alive || opening !== openings || ownTrack === null || !videoEl.audioTracks || !videoEl.audioTracks.length) return;
+        if (tvPlace(ownTrack) > 0) tvSwitch(ownTrack);
+      }, TV_SWITCH_AFTER_MS);
     }
     var nativeOffDone = false;
     function nativeSubsOff() {
@@ -12659,8 +12812,8 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
           if (picked && picked.lang && picked.lang !== "und") rememberFor(AUDIO_CHOICES, picked.lang);
           autoDone.audio = true;
           audioByHand = true;
-          selectAudio(i);
-          if (!canGiveOneTrack() && needsRestart()) toast(t("Se o som não mudar, reinicie a TV (segure o botão de ligar) e abra o app de novo."), 6e3);
+          selectAudio(i, !!(picked && picked.active));
+          if (!canGiveTrack() && needsRestart()) toast(t("Se o som não mudar, reinicie a TV (segure o botão de ligar) e abra o app de novo."), 6e3);
           setTimeout(function () {
             return alive && autoPick();
           }, 500);
@@ -12988,8 +13141,9 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
             tickSyncCheck(nowMs, now);
             if (++ticks % 20 === 0 && hasPlayed) {
               if (moving()) sampleAhead();
-              if (fed) askSteady();
-              noteStream();
+              if (fed) askSteady().then(function () {
+                return alive && noteStream();
+              });else noteStream();
             }
             if (pendingEmbedded && embLoaders[pendingEmbedded.index] && embLoaders[pendingEmbedded.index].covers(now)) showExtracted(pendingEmbedded.index, true);
             updateSubLoading();
@@ -13019,7 +13173,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
         clearInterval(statusTimer);
         clearTimeout(hideTimer);
         clearTimeout(seekCommitTimer);
-        clearTimeout(oneTrackTimer);
+        clearInterval(helperTimer);
         disableEmbeddedSubs();
         stop();
         stopEmbLoaders();
@@ -14591,13 +14745,13 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
 
   // src/js/views/catalog.js
   var PER_ROW = 7;
-  function canPage(entry) {
-    var c = entry.catalog;
+  function canPage(entry2) {
+    var c = entry2.catalog;
     return (c.extra || []).some(function (e) {
       return e && e.name === "skip";
     }) || (c.extraSupported || []).indexOf("skip") >= 0;
   }
-  function CatalogView(entry) {
+  function CatalogView(entry2) {
     var el = h("div.view");
     var scroller = h("div.scroll-y", {
       "data-scroll-y": ""
@@ -14605,12 +14759,12 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
     var grid = h("div.grid");
     var status5 = h("div.grid-status");
     scroller.appendChild(h("div.row-title.catalog-title", {
-      text: catalogTitle(entry)
+      text: catalogTitle(entry2)
     }));
     scroller.appendChild(grid);
     scroller.appendChild(status5);
     el.appendChild(scroller);
-    var paging = canPage(entry);
+    var paging = canPage(entry2);
     var seen = {};
     var count = 0;
     var loading = false;
@@ -14622,7 +14776,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
         var index = count++;
         grid.appendChild(card(m, {
           onSelect: function onSelect() {
-            return openDetails(m.type || entry.catalog.type, m.id);
+            return openDetails(m.type || entry2.catalog.type, m.id);
           },
           onFocus: function onFocus() {
             if (count - index <= PER_ROW * 2) more();
@@ -14637,7 +14791,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
       clear(status5);
       status5.appendChild(spinnerLine(t("Carregando...")));
       var before = count;
-      fetchCatalog(entry, count ? {
+      fetchCatalog(entry2, count ? {
         skip: count
       } : null).then(function (metas) {
         add(metas);
@@ -14689,10 +14843,10 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
         return [it._id, it.state.video_id, it.state.timeOffset];
       }));
       getLibrary().then(function () {
-        var after = JSON.stringify(continueWatching().map(function (it) {
+        var after2 = JSON.stringify(continueWatching().map(function (it) {
           return [it._id, it.state.video_id, it.state.timeOffset];
         }));
-        if (after !== before) {
+        if (after2 !== before) {
           renderContinue();
           loadNew(true);
           publishBrowse();
@@ -14946,12 +15100,12 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
     return m ? epLabel(m[1], m[2]) : "";
   }
   var ROW_LIMIT = 20;
-  function buildRow(entry, parent) {
+  function buildRow(entry2, parent) {
     var row = h("div.row", {
       "data-anchor": "30"
     });
-    var title = h("div.row-title", null, [entry.catalog.name || entry.catalog.id, h("small", {
-      text: typeLabel(entry.catalog.type) + " · " + (entry.addon.manifest.name || "")
+    var title = h("div.row-title", null, [entry2.catalog.name || entry2.catalog.id, h("small", {
+      text: typeLabel(entry2.catalog.type) + " · " + (entry2.addon.manifest.name || "")
     })]);
     var track = h("div.row-track.pending", {
       "data-scroll-x": "",
@@ -14961,7 +15115,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
     row.appendChild(track);
     parent.appendChild(row);
     var load4 = function load4() {
-      return fetchCatalog(entry).then(function (metas) {
+      return fetchCatalog(entry2).then(function (metas) {
         clear(track);
         track.classList.remove("pending");
         if (!metas.length) {
@@ -14971,15 +15125,15 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
         metas.slice(0, ROW_LIMIT).forEach(function (m) {
           track.appendChild(card(m, {
             onSelect: function onSelect() {
-              return openDetails(m.type || entry.catalog.type, m.id);
+              return openDetails(m.type || entry2.catalog.type, m.id);
             }
           }));
         });
-        if (metas.length > ROW_LIMIT || canPage(entry)) {
+        if (metas.length > ROW_LIMIT || canPage(entry2)) {
           track.appendChild(h("div.card.see-all", {
             focusable: true,
             onSelect: function onSelect() {
-              return push(CatalogView(entry));
+              return push(CatalogView(entry2));
             }
           }, [h("div.poster-wrap", null, h("div.see-all-label", null, [h("b", {
             text: "→"
@@ -15240,7 +15394,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
         }));
         var found = 0;
         var pending3 = cats.length;
-        cats.forEach(function (entry) {
+        cats.forEach(function (entry2) {
           var row = h("div.row", {
             "data-anchor": "30"
           });
@@ -15248,11 +15402,11 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
             "data-scroll-x": "",
             "data-group": ""
           });
-          row.appendChild(h("div.row-title", null, [entry.catalog.name || entry.catalog.id, h("small", {
-            text: catalogTitle(entry).split(" · ").pop()
+          row.appendChild(h("div.row-title", null, [entry2.catalog.name || entry2.catalog.id, h("small", {
+            text: catalogTitle(entry2).split(" · ").pop()
           })]));
           row.appendChild(track);
-          fetchCatalog(entry, {
+          fetchCatalog(entry2, {
             search: query
           }).then(function (metas) {
             if (my !== token || !metas.length) return;
@@ -15260,7 +15414,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
             metas.slice(0, 30).forEach(function (m) {
               return track.appendChild(card(m, {
                 onSelect: function onSelect() {
-                  return openDetails(m.type || entry.catalog.type, m.id);
+                  return openDetails(m.type || entry2.catalog.type, m.id);
                 }
               }));
             });
@@ -15383,8 +15537,8 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
   // src/js/api/update.js
   var REPO = "ArturSenna/kai";
   var REPO_URL = "https://github.com/" + REPO;
-  var VERSION = "1.2.0";
-  var BUILD = "2026-12-26T14:00:04.956Z";
+  var VERSION2 = "1.2.0";
+  var BUILD = "2026-12-26T14:27:33.245Z";
   var RAW = "https://raw.githubusercontent.com/" + REPO + "/main/";
   var PURGE = "https://purge.jsdelivr.net/gh/" + REPO + "/";
   var FILES = ["package.json", "dist/index.html", "dist/loader.js", "dist/app.js", "dist/app.css", "dist/remote-service.js", "dist/build.json", "dist/jassub/jassub-worker.js"];
@@ -15403,7 +15557,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
       var c = r[1] && r[1][0] && r[1][0].commit;
       return {
         build: b.build,
-        version: b.version || VERSION,
+        version: b.version || VERSION2,
         message: c ? String(c.message).split("\n")[0] : "",
         date: c && c.committer && c.committer.date || b.build
       };

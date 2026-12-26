@@ -2,7 +2,7 @@
 //
 // The TV's player lists a file's audio tracks and accepts a change of track, but on many files the
 // sound stays on the first one. The app's helper on the TV (service/filetracks.cjs) reads the
-// tracks from the start of the file, and gives the player the same file with only the wanted one.
+// tracks from the start of the file, and gives the player the same file with the wanted one put first.
 import { getJSON } from './http.js';
 import * as relay from './relay.js';
 import * as lang from './lang.js';
@@ -52,12 +52,12 @@ function describe(tr) {
   };
 }
 
-// The film with only audio track `index`. The name at the end is for players that look at it.
+// The film with audio track `index` put first. The name at the end is for players that look at it.
 export function address(file, index) {
   return relay.HELPER + '/api/play/' + file.id + '/' + index + '/video.mkv';
 }
 
-// The film read ahead by the helper, with only audio track `index` (null: the file as it is).
+// The film read ahead by the helper, with audio track `index` put first (null: the file as it is).
 export function steadyAddress(file, index) {
   return relay.HELPER + '/api/stream/' + file.id + '/' + (index === null ? 'all' : index) + '/video.mkv';
 }
@@ -71,7 +71,12 @@ export function steadyStatus(file, seconds) {
 
 // The helper on this TV is a copy from before it could do this: a restart of the TV loads the new one.
 export function needsRestart() {
-  return isTizen() && !relay.missing() && !relay.hasAudio();
+  return isTizen() && !relay.missing() && !relay.hasOrder();
+}
+
+// The helper can put a track first.
+export function canOrder() {
+  return relay.hasOrder();
 }
 
 export function status() {

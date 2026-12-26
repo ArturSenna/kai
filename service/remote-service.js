@@ -3,8 +3,8 @@
 // - Phones send key presses and text, guarded by a 4-digit PIN shown in the app's Settings.
 // - The app on the TV long-polls /api/events from 127.0.0.1 and replays them as remote keys.
 // - It also fetches from the PC's Stremio server for the app (/api/relay), see relay() below.
-// - It lists a film's audio tracks (/api/tracks) and gives the TV's player the film with only the
-//   chosen one (/api/play), see filetracks.cjs.
+// - It lists a film's audio tracks (/api/tracks) and gives the TV's player the film with the chosen
+//   one in front (/api/play), see filetracks.cjs.
 // - It reads the film ahead for the TV's player (/api/stream), see readahead.cjs.
 'use strict';
 
@@ -248,7 +248,7 @@ function handle(req, res) {
   // ---- TV side (app on the same TV only) ----
   if (url.pathname === '/api/info') {
     if (!isLocal(req)) return send(res, 403, { error: 'local only' });
-    return send(res, 200, { ip: tvIp(), port: PORT, pin: PIN, last: nextId - 1, version: 4, relay: true, audio: true, stream: true });
+    return send(res, 200, { ip: tvIp(), port: PORT, pin: PIN, last: nextId - 1, version: 5, relay: true, audio: true, stream: true, order: true });
   }
   if (url.pathname === '/api/events') {
     if (!isLocal(req)) return send(res, 403, { error: 'local only' });

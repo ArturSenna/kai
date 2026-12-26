@@ -75,15 +75,27 @@ test('MKV: the audio tracks, with their languages as the file gives them', async
   ]);
 });
 
-test('MKV: hiding the others leaves one audio track and moves nothing', async () => {
+test('MKV: the wanted audio track comes first, as the main one; the film itself is untouched', async () => {
   const r = await read(MKV);
-  const out = only(MKV, r, 1);
-  assert.equal(out.length, MKV.length);
-  // The list's checksum, type and sound settings of the two others, and the "disabled" mark of this one.
-  assert.equal(differing(MKV, out).length, 6);
-  const left = await read(out);
-  assert.deepEqual(facts(left), [['pt-BR', '', 'A_EAC3', 6, false]]);
-  assert.ok(filetracks.patchesEnd(filetracks.patchesFor(r, 1)) < MKV.indexOf(CLUSTER));
+  const first = {
+    0: [['eng', 'Original', 'A_TRUEHD', 8, true], ['pt-BR', '', 'A_EAC3', 6, false], ['jpn', '', 'A_AAC', 2, false]],
+    1: [['pt-BR', '', 'A_EAC3', 6, true], ['eng', 'Original', 'A_TRUEHD', 8, true], ['jpn', '', 'A_AAC', 2, false]], // (the 2nd has no mark to change: "main" is the format's default)
+    2: [['jpn', '', 'A_AAC', 2, true], ['eng', 'Original', 'A_TRUEHD', 8, true], ['pt-BR', '', 'A_EAC3', 6, false]],
+  };
+  for (const keep of [0, 1, 2]) {
+    const out = only(MKV, r, keep);
+    assert.equal(out.length, MKV.length);
+    const again = await read(out);
+    assert.deepEqual(facts(again), first[keep]);
+    // Video, subtitles and everything outside the list stay where they were in the order; the track
+    // numbers go with their entries (the film's data refers to them).
+    const numbers = again.entries.filter((e) => e.bytes[0] === 0xae).map((e) => e.bytes[e.bytes.indexOf(0xd7) + 2]);
+    assert.deepEqual(numbers, { 0: [1, 2, 3, 4, 5], 1: [1, 3, 2, 4, 5], 2: [1, 5, 2, 4, 3] }[keep]);
+    const at = MKV.indexOf(TRACKS);
+    assert.ok(differing(MKV, out).every((i) => i > at && i < at + TRACKS.length));
+  }
+  // The "disabled" mark goes when the track is wanted.
+  assert.equal((await read(only(MKV, r, 1))).audio[0].first.length, 1);
 });
 
 test('MKV: a track list after the film is found through the index', async () => {

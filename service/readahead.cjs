@@ -111,7 +111,7 @@ var timer = null;
 var openUrl = null; // open(url, headers, cb) of filetracks.cjs: follows links, returns { abort }
 
 function newStats() {
-  return { requests: 0, bytes: 0, swaps: 0, splits: 0, errors: 0, links: 0, dry: 0, dryMs: 0, slowest: 0, fastest: 0, last: '' };
+  return { asked: 0, taken: 0, requests: 0, bytes: 0, swaps: 0, splits: 0, errors: 0, links: 0, dry: 0, dryMs: 0, slowest: 0, fastest: 0, last: '' };
 }
 
 function Feed(file, start) {
@@ -426,6 +426,7 @@ function pump(feed) {
     if (feed.pos < feed.patchesEnd) out = feed.patch(Buffer.concat([out]), feed.pos, feed.patches); // on a copy: the block stays as the file is
     feed.pos += n;
     feed.sent += n;
+    feed.file.stats.taken += n;
     if (!res.write(out, null, flushedTo(feed, res, feed.pos))) feed.blocked = true;
   }
   trim(feed);
@@ -508,6 +509,7 @@ function rewind(feed, start) {
 function serve(file, req, res, change) {
   if (!file.stats) file.stats = newStats();
   if (!file.asked) file.asked = [];
+  file.stats.asked++;
   var range = parseRange(req.headers.range, file.size);
   var head = { 'Content-Type': file.type, 'Accept-Ranges': 'bytes', 'Cache-Control': 'no-store' };
   if (range === false) {
@@ -593,6 +595,8 @@ function status(file, seconds) {
     free: freeMemory(),
     need: Math.round(need(file)),
     connections: feed ? running(feed) : 0,
+    asked: s.asked, // by the player: how often, and how much it was given
+    taken: s.taken,
     waiting: !!(feed && feed.waitingSince && Date.now() - feed.waitingSince > 500),
     requests: s.requests,
     bytes: s.bytes,

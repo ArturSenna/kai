@@ -13,7 +13,7 @@ const ENABLED = isTizen() || window.location.hostname === 'localhost';
 const ASK_AGAIN_MS = 10000;
 const HOME = /^http:\/\/(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/;
 
-let state = { ok: false, audio: false, stream: false, ip: '', at: 0 };
+let state = { ok: false, audio: false, stream: false, order: false, ip: '', at: 0 };
 let pending = null;
 
 // Resolves true once the helper is there and can relay. A "no" is asked again after a while:
@@ -24,8 +24,8 @@ export function ready() {
   if (!pending) {
     pending = getJSON(HELPER + '/api/info', { timeout: 2500, quiet: true })
       .then(
-        (info) => (state = { ok: !!(info && info.relay), audio: !!(info && info.audio), stream: !!(info && info.stream), ip: (info && info.ip) || '', at: Date.now() }),
-        () => (state = { ok: false, audio: false, stream: false, ip: '', at: Date.now() })
+        (info) => (state = { ok: !!(info && info.relay), audio: !!(info && info.audio), stream: !!(info && info.stream), order: !!(info && info.order), ip: (info && info.ip) || '', at: Date.now() }),
+        () => (state = { ok: false, audio: false, stream: false, order: false, ip: '', at: Date.now() })
       )
       .then(() => {
         pending = null;
@@ -49,6 +49,12 @@ export function hasAudio() {
 // The helper can read a film ahead for the TV's player (lib/steady.js). Same remark.
 export function hasStream() {
   return state.ok && state.stream;
+}
+
+// The helper gives the TV a film with the wanted audio track put first. Copies before fork.12 hid the
+// other tracks instead, which the TV refused.
+export function hasOrder() {
+  return state.ok && state.order;
 }
 
 // This TV's address on the home network, as the helper sees it ('' when unknown).

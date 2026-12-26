@@ -76,6 +76,29 @@ export function needsOwnStream(tracks, index) {
   return index > 0 || (!!tracks[0] && !tracks[0].isDefault && tracks.some((tr) => tr.isDefault));
 }
 
+// The order a player meets the audio tracks in, as positions in the file's own list: as they are, or
+// with track `first` in front (the stream the helper makes for it; null: the file as it is).
+export function streamOrder(count, first) {
+  const out = [];
+  for (let i = 0; i < count; i++) if (i !== first) out.push(i);
+  return first === null || first === undefined ? out : [first].concat(out);
+}
+
+// Where the TV's own list (tv: [{ lang }]) has track `index` of the file (tracks: [{ lang, mute }]),
+// -1 when that can't be told. The TV may leave out tracks it can't play, languages, or list the
+// tracks in the file's old order although another one was put first.
+export function placeOnTv(tv, tracks, first, index) {
+  const known = (code) => (code && code !== 'und' ? base(code) : '');
+  const agrees = (order) => order.length === tv.length && order.every((n, i) => !known(tv[i].lang) || !known(tracks[n].lang) || known(tv[i].lang) === known(tracks[n].lang));
+  const playable = (order) => order.filter((n) => !tracks[n].mute);
+  const ours = streamOrder(tracks.length, first);
+  const plain = streamOrder(tracks.length, null);
+  const order = [ours, playable(ours), plain, playable(plain)].filter(agrees)[0];
+  if (order) return order.indexOf(index);
+  const same = (list) => list.map((tr, i) => (known(tr.lang) === known(tracks[index].lang) ? i : -1)).filter((i) => i >= 0);
+  return known(tracks[index].lang) && same(tv).length === 1 && same(tracks).length === 1 ? same(tv)[0] : -1;
+}
+
 // The name of an audio format from a file's own code for it: "A_EAC3" (MKV), "ec-3" (MP4) -> "E-AC3".
 export function audioFormat(id) {
   const c = String(id || '');
