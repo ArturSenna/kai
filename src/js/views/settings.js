@@ -293,7 +293,7 @@ export function SettingsView() {
     );
     body.appendChild(
       row(t('Procurar na rede'), t('Varre a rede local atrás do servidor'), '', () => {
-        toast(t('Procurando servidor na rede...'), 20000);
+        toast(t('Procurando servidor na rede...'), 45000); // replaced by the answer
         server
           .scan()
           .then((ip) => {

@@ -5,6 +5,7 @@ import * as store from '../lib/store.js';
 import { getTvIp } from '../lib/luna.js';
 import { t } from '../lib/i18n.js';
 import * as relay from '../lib/relay.js';
+import { answers, firstHost, neighbours } from '../lib/hostscan.js';
 
 let status = { ok: false, checkedAt: 0, url: '' };
 
@@ -44,36 +45,29 @@ export function lastStatus() {
   return status;
 }
 
-// Procura o servidor na mesma sub-rede da TV (x.x.x.1–254), em lotes.
+// How the network is searched: addresses asked at once, and how long each may take (ms).
+const DIRECT = { atOnce: 48, waitMs: 1500 };
+const BY_HELPER = { atOnce: 5, waitMs: 800 }; // the browser's limit is 6 connections to the helper
+const CONFIRM_MS = 4000;
+
+// Procura o servidor na mesma sub-rede da TV (x.x.x.1–254).
 export function scan(onProgress) {
-  // The helper knows the TV's address (newer TVs hide it from web pages).
-  const tvIp = relay.ready().then(() => relay.tvIp() || getTvIp());
-  return tvIp.then((ip) => {
-    const prefix = ip.split('.').slice(0, 3).join('.') + '.';
-    const hosts = [];
-    for (let i = 1; i < 255; i++) if (prefix + i !== ip) hosts.push(prefix + i);
-    let found = null;
-    let done = 0;
-    const batch = 24;
-    const runBatch = (start) => {
-      if (found || start >= hosts.length) return Promise.resolve(found);
-      const slice = hosts.slice(start, start + batch);
-      return Promise.all(
-        slice.map((h) =>
-          getJSON(relay.through('http://' + h + ':11470/settings', 1500), { timeout: 1500, quiet: true })
-            .then(() => {
-              if (!found) found = h;
-            })
-            .catch(() => {})
-            .then(() => {
-              done++;
-              if (onProgress) onProgress(done, hosts.length);
-            })
-        )
-      ).then(() => runBatch(start + batch));
-    };
-    return runBatch(0);
-  });
+  const url = (host) => 'http://' + host + ':11470/settings';
+  const isServer = (host, waitMs) => getJSON(relay.through(url(host), waitMs), { timeout: waitMs, quiet: true }).then(() => true);
+  return relay.ready().then((helped) =>
+    // Newer TVs hide their address from web pages; the helper knows it.
+    Promise.resolve(relay.tvIp() || getTvIp()).then((ip) => {
+      const search = (probe, how) => firstHost(neighbours(ip), (host) => probe(host, how.waitMs), how.atOnce, onProgress);
+      if (!helped) return search(isServer, DIRECT);
+      // Can this page knock on home-network addresses at all? The helper's own page must answer.
+      return answers('http://' + ip + ':' + relay.PORT + '/', DIRECT.waitMs).then((direct) =>
+        direct
+          ? // Knock on every door directly; only who answers is asked, through the helper, whether it is the server.
+            search((host, waitMs) => answers(url(host), waitMs).then((yes) => yes && isServer(host, CONFIRM_MS)), DIRECT)
+          : search(isServer, BY_HELPER)
+      );
+    })
+  );
 }
 
 function parseMagnet(uri) {

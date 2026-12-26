@@ -7,7 +7,8 @@
 import { getJSON } from './http.js';
 import { isTizen } from './platform.js';
 
-export const HELPER = 'http://127.0.0.1:8095'; // the helper's address, as in lib/phone.js
+export const PORT = 8095; // the helper's, as in lib/phone.js
+export const HELPER = 'http://127.0.0.1:' + PORT;
 // The helper exists under TizenBrew, and on the development PC when started by hand.
 const ENABLED = isTizen() || window.location.hostname === 'localhost';
 const ASK_AGAIN_MS = 10000;

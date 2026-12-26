@@ -6953,7 +6953,8 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
   }
 
   // src/js/lib/relay.js
-  var HELPER = "http://127.0.0.1:8095";
+  var PORT = 8095;
+  var HELPER = "http://127.0.0.1:" + PORT;
   var ENABLED = isTizen() || window.location.hostname === "localhost";
   var ASK_AGAIN_MS = 1e4;
   var HOME = /^http:\/\/(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/;
@@ -7015,6 +7016,66 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
     return HELPER + "/api/relay?t=" + (timeoutMs || 2e4) + "&u=" + encodeURIComponent(url3);
   }
 
+  // src/js/lib/hostscan.js
+  function firstHost(hosts, probe, atOnce, onProgress) {
+    return new Promise(function (resolve) {
+      var next = 0;
+      var done = 0;
+      var found = false;
+      if (!hosts.length) return resolve(null);
+      var _one = function one() {
+        if (found || next >= hosts.length) return;
+        var host2 = hosts[next++];
+        var answered = function answered(yes) {
+          if (found) return;
+          done++;
+          if (onProgress) onProgress(done, hosts.length);
+          if (yes) {
+            found = true;
+            return resolve(host2);
+          }
+          if (done === hosts.length) return resolve(null);
+          _one();
+        };
+        probe(host2).then(answered, function () {
+          return answered(false);
+        });
+      };
+      for (var i = 0; i < Math.max(1, atOnce); i++) _one();
+    });
+  }
+  function neighbours(ip) {
+    var prefix = ip.split(".").slice(0, 3).join(".") + ".";
+    var hosts = [];
+    for (var i = 1; i < 255; i++) if (prefix + i !== ip) hosts.push(prefix + i);
+    return hosts;
+  }
+  function answers(url3, waitMs) {
+    if (typeof fetch !== "function") return Promise.resolve(false);
+    var stop3 = typeof AbortController === "function" ? new AbortController() : null;
+    return new Promise(function (resolve) {
+      var timer = setTimeout(function () {
+        resolve(false);
+        if (stop3) stop3.abort();
+      }, waitMs);
+      var end = function end(yes) {
+        clearTimeout(timer);
+        resolve(yes);
+        if (yes && stop3) stop3.abort();
+      };
+      fetch(url3, {
+        mode: "no-cors",
+        cache: "no-store",
+        credentials: "omit",
+        signal: stop3 ? stop3.signal : void 0
+      }).then(function () {
+        return end(true);
+      }, function () {
+        return end(false);
+      });
+    });
+  }
+
   // src/js/api/server.js
   var status = {
     ok: false,
@@ -7066,35 +7127,48 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
   function lastStatus() {
     return status;
   }
+  var DIRECT = {
+    atOnce: 48,
+    waitMs: 1500
+  };
+  var BY_HELPER = {
+    atOnce: 5,
+    waitMs: 800
+  };
+  var CONFIRM_MS = 4e3;
   function scan(onProgress) {
-    var tvIp2 = ready().then(function () {
-      return tvIp() || getTvIp();
-    });
-    return tvIp2.then(function (ip) {
-      var prefix = ip.split(".").slice(0, 3).join(".") + ".";
-      var hosts = [];
-      for (var i = 1; i < 255; i++) if (prefix + i !== ip) hosts.push(prefix + i);
-      var found = null;
-      var done = 0;
-      var batch2 = 24;
-      var _runBatch = function runBatch(start4) {
-        if (found || start4 >= hosts.length) return Promise.resolve(found);
-        var slice = hosts.slice(start4, start4 + batch2);
-        return Promise.all(slice.map(function (h2) {
-          return getJSON(through("http://" + h2 + ":11470/settings", 1500), {
-            timeout: 1500,
-            quiet: true
-          }).then(function () {
-            if (!found) found = h2;
-          }).catch(function () {}).then(function () {
-            done++;
-            if (onProgress) onProgress(done, hosts.length);
+    var url3 = function url3(host2) {
+      return "http://" + host2 + ":11470/settings";
+    };
+    var isServer = function isServer(host2, waitMs) {
+      return getJSON(through(url3(host2), waitMs), {
+        timeout: waitMs,
+        quiet: true
+      }).then(function () {
+        return true;
+      });
+    };
+    return ready().then(function (helped) {
+      return (
+        // Newer TVs hide their address from web pages; the helper knows it.
+        Promise.resolve(tvIp() || getTvIp()).then(function (ip) {
+          var search = function search(probe, how) {
+            return firstHost(neighbours(ip), function (host2) {
+              return probe(host2, how.waitMs);
+            }, how.atOnce, onProgress);
+          };
+          if (!helped) return search(isServer, DIRECT);
+          return answers("http://" + ip + ":" + PORT + "/", DIRECT.waitMs).then(function (direct) {
+            return direct ?
+            // Knock on every door directly; only who answers is asked, through the helper, whether it is the server.
+            search(function (host2, waitMs) {
+              return answers(url3(host2), waitMs).then(function (yes) {
+                return yes && isServer(host2, CONFIRM_MS);
+              });
+            }, DIRECT) : search(isServer, BY_HELPER);
           });
-        })).then(function () {
-          return _runBatch(start4 + batch2);
-        });
-      };
-      return _runBatch(0);
+        })
+      );
     });
   }
   function parseMagnet(uri) {
@@ -8874,8 +8948,8 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
 
   // src/js/lib/phone.js
   var import_qrcode_generator = __toESM(require_qrcode(), 1);
-  var PORT = 8095;
-  var BASE = "http://127.0.0.1:" + PORT;
+  var PORT2 = 8095;
+  var BASE = "http://127.0.0.1:" + PORT2;
   var ENTER = 13;
   var last = 0;
   var started = false;
@@ -15538,7 +15612,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
   var REPO = "ArturSenna/kai";
   var REPO_URL = "https://github.com/" + REPO;
   var VERSION2 = "1.2.0";
-  var BUILD = "2026-12-26T14:27:33.245Z";
+  var BUILD = "2026-12-26T17:51:24.303Z";
   var RAW = "https://raw.githubusercontent.com/" + REPO + "/main/";
   var PURGE = "https://purge.jsdelivr.net/gh/" + REPO + "/";
   var FILES = ["package.json", "dist/index.html", "dist/loader.js", "dist/app.js", "dist/app.css", "dist/remote-service.js", "dist/build.json", "dist/jassub/jassub-worker.js"];
@@ -16135,7 +16209,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
         })
       })]), urlInput]));
       body.appendChild(row(t("Procurar na rede"), t("Varre a rede local atrás do servidor"), "", function () {
-        toast(t("Procurando servidor na rede..."), 2e4);
+        toast(t("Procurando servidor na rede..."), 45e3);
         scan().then(function (ip) {
           if (!ip) return toast(t("Nenhum servidor encontrado. Ele está aberto no PC?"));
           saveSettings({
