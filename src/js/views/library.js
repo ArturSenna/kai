@@ -46,6 +46,10 @@ export function LibraryView() {
   }
 
   function renderGrid() {
+    nav.keepPlace(grid, drawGrid);
+  }
+
+  function drawGrid() {
     clear(grid);
     const items = stremio
       .cachedLibrary()

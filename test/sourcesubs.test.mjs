@@ -94,3 +94,17 @@ test('lookups go a few at a time, most wanted first; a source focused later jump
   await settle();
   assert.equal(started.length, 4);
 });
+
+test('on hold, nothing new starts; what was queued goes on afterwards', async () => {
+  const started = [];
+  const q = Queue({ limit: 1, run: (x) => (started.push(x), Promise.resolve(x)), onDone: () => {} });
+  q.hold(true);
+  q.add('a', 'a', 1);
+  q.add('b', 'b', 0);
+  await new Promise((r) => setTimeout(r, 5));
+  assert.deepEqual(started, []);
+  q.hold(false);
+  await new Promise((r) => setTimeout(r, 5));
+  assert.deepEqual(started, ['b', 'a']);
+  q.stop();
+});

@@ -172,7 +172,7 @@ export function card(item, opts) {
   if (o.badge) wrap.appendChild(h('div.badge', { text: o.badge }));
   const film = item.type || !o.type ? item : Object.assign({}, item, { type: o.type });
   theaters.mark(film, () => wrap.appendChild(h('div.badge.in-theaters', { text: t('Nos cinemas') })));
-  return h('div.card', { focusable: true, cls: o.wide ? 'wide' : '', onSelect: o.onSelect, onFocus: o.onFocus }, [
+  return h('div.card', { focusable: true, cls: o.wide ? 'wide' : '', 'data-key': o.key || item.id || null, onSelect: o.onSelect, onFocus: o.onFocus }, [
     wrap,
     h('div.name', { text: o.title || item.name || '' }),
   ]);

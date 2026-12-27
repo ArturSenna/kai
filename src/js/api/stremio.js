@@ -1,4 +1,5 @@
 // Conta Stremio: login, addons instalados e biblioteca (mesma API do app oficial).
+import { CREDITS } from '../lib/episodes.js';
 import { postJSON, getJSON } from '../lib/http.js';
 import * as store from '../lib/store.js';
 import { log } from '../lib/log.js';
@@ -222,7 +223,8 @@ export function isInLibrary(id) {
 }
 
 // Progresso de reprodução: chamado pelo player periodicamente.
-export function saveProgress(meta, videoId, timeMs, durationMs, deltaWatchedMs) {
+// nextId: the episode after this one, '' or null when there is none (yet).
+export function saveProgress(meta, videoId, timeMs, durationMs, deltaWatchedMs, nextId) {
   const existing = libraryItem(meta.id);
   const item = existing ? clone(existing) : newLibraryItem(meta);
   const s = item.state;
@@ -240,8 +242,17 @@ export function saveProgress(meta, videoId, timeMs, durationMs, deltaWatchedMs) 
     s.flaggedWatched = 1;
     s.timesWatched = (s.timesWatched || 0) + 1;
   }
-  // Perto do fim: tira do "continuar assistindo".
-  if (s.duration > 0 && s.timeOffset > s.duration * 0.95) s.timeOffset = 0;
+  // Perto do fim: tira do "continuar assistindo". A series goes on to its next episode instead, the
+  // way Stremio's own apps record it (stremio-core LibraryItem::advance_to_video).
+  if (s.duration > 0 && s.timeOffset > s.duration * CREDITS) {
+    s.timeOffset = 0;
+    if (nextId) {
+      s.video_id = nextId;
+      s.timeWatched = 0;
+      s.flaggedWatched = 0;
+      s.timeOffset = 1;
+    }
+  }
   if (!item.name && meta.name) item.name = meta.name;
   if (!item.poster && meta.poster) item.poster = meta.poster;
   item._mtime = nowIso();

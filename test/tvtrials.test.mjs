@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { worthTrying, after, describe, WEEK_MS } from '../src/js/lib/tvtrials.js';
+import { worthTrying, after, describe, DAY_MS, WEEK_MS } from '../src/js/lib/tvtrials.js';
 import { ofTrack } from '../src/js/lib/lang.js';
 import { streamOrder, placeOnTv } from '../src/js/lib/trackselect.js';
 
@@ -19,6 +19,17 @@ test('a stream the TV refused twice in a row is left out for a week; one that pl
   assert.equal(describe(r, 'track'), 'played 1 times');
   assert.equal(describe({ track: { v: 1, no: 9, yes: 0, at: 4000 } }, 'track'), 'not tried yet'); // an earlier way of making it
   assert.equal(worthTrying({ track: { v: 1, no: 9, yes: 0, at: 4000 } }, 'track', 4001), true);
+});
+
+test('once the TV has played a kind, two bad starts in a row do not leave it out, and four only for a day', () => {
+  let r = after({}, 'all', true, 1000);
+  r = after(after(r, 'all', false, 2000), 'all', false, 3000);
+  assert.equal(worthTrying(r, 'all', 4000), true);
+  r = after(after(r, 'all', false, 5000), 'all', false, 6000);
+  assert.equal(worthTrying(r, 'all', 7000), false);
+  assert.equal(worthTrying(r, 'all', 6001 + DAY_MS), true);
+  // What fork.12 to fork.14 noted down counted slow hosts as well: it is not carried over.
+  assert.equal(worthTrying({ all: { v: 12, no: 5, yes: 0, at: 6000 } }, 'all', 7000), true);
 });
 
 const tr = (code, mute) => ({ lang: ofTrack(code, ''), mute: !!mute }); // as the app hands them over

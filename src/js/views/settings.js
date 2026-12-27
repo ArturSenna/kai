@@ -21,6 +21,8 @@ import { PORTUGUESE_BR } from '../lib/lang.js';
 import * as probe from '../lib/probe.js';
 import * as relay from '../lib/relay.js';
 import * as renew from '../lib/streamrenew.js';
+import * as sourcesize from '../lib/sourcesize.js';
+import { siteOf } from '../lib/http.js';
 
 const SUB_LANGS = [
   { label: 'Inglês', value: ['eng', 'en'] },
@@ -493,6 +495,17 @@ export function SettingsView() {
       s.skipMode,
       { prompt: t('Mostrar botão'), auto: t('Automático'), off: t('Desligado') }[s.skipMode] || t('Automático')
     );
+    // lib/sourcesize.js: heavier sources wait at the end of the source list, and Smart Choice leaves them for last.
+    const sizeId = s.sourceLimit === undefined || s.sourceLimit === null ? 'auto' : s.sourceLimit;
+    const sizeLabel = (v) => (v === 'auto' ? t('Automático ({n} GB)', { n: sourcesize.AUTO_GB }) : v ? t('{n} GB', { n: v }) : t('Sem limite'));
+    choose(
+      t('Tamanho máximo das fontes'),
+      t('Para um filme de 2 horas; vídeos mais curtos, em proporção. As mais pesadas ficam no fim da lista'),
+      sourcesize.CHOICES.map((v) => ({ id: v, label: sizeLabel(v) })),
+      'sourceLimit',
+      sizeId,
+      sizeLabel(sizeId)
+    );
     // lib/steady.js: the helper on the TV fetches the film and hands it to the player.
     flag(t('Ler o vídeo adiantado'), t('A TV busca o arquivo em pedaços e troca sozinha as conexões lentas, antes de a imagem parar'), 'steadyStream', s.steadyStream !== false);
     // lib/streamrenew.js: a new connection to the file every so many GB the TV has fetched.
@@ -534,7 +547,7 @@ export function SettingsView() {
     const list = addons.list();
     body.appendChild(
       row(t('Addons ativos'), stremio.isLoggedIn() ? t('Gerencie pela sua conta em web.stremio.com') : t('Sem conta: Cinemeta, OpenSubtitles e os adicionados aqui'), t('{n} addon(s)', { n: list.length }), () =>
-        menu(t('Addons ativos'), list.map((a) => ({ label: a.manifest.name || a.manifest.id, sub: a.transportUrl })), {})
+        menu(t('Addons ativos'), list.map((a) => ({ label: a.manifest.name || a.manifest.id, sub: siteOf(a.transportUrl) })), {})
       )
     );
     // Addons recomendados (só aparecem se ainda não estiverem instalados).

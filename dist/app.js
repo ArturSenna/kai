@@ -736,12 +736,12 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
         P = toPropertyKey(P);
         anObject(Attributes);
         if (typeof O === "function" && P === "prototype" && "value" in Attributes && WRITABLE in Attributes && !Attributes[WRITABLE]) {
-          var current4 = $getOwnPropertyDescriptor(O, P);
-          if (current4 && current4[WRITABLE]) {
+          var current5 = $getOwnPropertyDescriptor(O, P);
+          if (current5 && current5[WRITABLE]) {
             O[P] = Attributes.value;
             Attributes = {
-              configurable: CONFIGURABLE in Attributes ? Attributes[CONFIGURABLE] : current4[CONFIGURABLE],
-              enumerable: ENUMERABLE in Attributes ? Attributes[ENUMERABLE] : current4[ENUMERABLE],
+              configurable: CONFIGURABLE in Attributes ? Attributes[CONFIGURABLE] : current5[CONFIGURABLE],
+              enumerable: ENUMERABLE in Attributes ? Attributes[ENUMERABLE] : current5[ENUMERABLE],
               writable: false
             };
           }
@@ -5710,7 +5710,23 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
     "Notas do Ratings Aggregator": "Ratings Aggregator ratings",
     "TMDB, Rotten Tomatoes e idade indicada, nos destaques e nos detalhes; o serviço recebe o código de cada título": "TMDB, Rotten Tomatoes and age rating, on the banner and details; the service is sent the code of each title",
     'Selo "Nos cinemas"': '"In Theaters" tag',
-    "Filmes em cartaz que ainda não saíram em streaming; mais exato com a chave TMDB": "Films in cinemas that are not out on streaming yet; more exact with a TMDB key"
+    "Filmes em cartaz que ainda não saíram em streaming; mais exato com a chave TMDB": "Films in cinemas that are not out on streaming yet; more exact with a TMDB key",
+    "Tamanho máximo das fontes": "Largest source size",
+    "Para um filme de 2 horas; vídeos mais curtos, em proporção. As mais pesadas ficam no fim da lista": "For a 2-hour film; shorter videos in proportion. Heavier ones wait at the end of the list",
+    "Automático ({n} GB)": "Automatic ({n} GB)",
+    "{n} GB": "{n} GB",
+    "Sem limite": "No limit",
+    "{n} fonte acima do tamanho máximo ({gb} GB para 2 horas)": "{n} source over the size limit ({gb} GB for 2 hours)",
+    "{n} fontes acima do tamanho máximo ({gb} GB para 2 horas)": "{n} sources over the size limit ({gb} GB for 2 hours)",
+    "Vídeo adiantado: {n} s": "Read ahead: {n} s",
+    "Vídeo adiantado: começando": "Read ahead: starting",
+    "Leitura adiantada desligada": "Read ahead: off",
+    "Sem leitura adiantada: {why}": "Not reading ahead: {why}",
+    "a TV não aceitou": "the TV turned it down",
+    "o servidor do vídeo não responde": "the video's host isn't answering",
+    "reinicie a TV (segure o botão de ligar)": "restart the TV (hold the power button)",
+    "este arquivo não permite": "this file doesn't allow it",
+    "o arquivo demorou a abrir": "the file took too long to open"
   };
   var AR_EXTRA = {
     "Português (Brasil)": "البرتغالية (البرازيل)",
@@ -5780,7 +5796,23 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
     "Notas do Ratings Aggregator": "تقييمات Ratings Aggregator",
     "TMDB, Rotten Tomatoes e idade indicada, nos destaques e nos detalhes; o serviço recebe o código de cada título": "TMDB وRotten Tomatoes والعمر المناسب، في الواجهة وصفحة التفاصيل؛ تتلقى الخدمة رمز كل عنوان",
     'Selo "Nos cinemas"': 'علامة "في السينما"',
-    "Filmes em cartaz que ainda não saíram em streaming; mais exato com a chave TMDB": "أفلام تُعرض في السينما ولم تصدر على منصات البث بعد؛ أدق مع مفتاح TMDB"
+    "Filmes em cartaz que ainda não saíram em streaming; mais exato com a chave TMDB": "أفلام تُعرض في السينما ولم تصدر على منصات البث بعد؛ أدق مع مفتاح TMDB",
+    "Tamanho máximo das fontes": "الحد الأقصى لحجم المصادر",
+    "Para um filme de 2 horas; vídeos mais curtos, em proporção. As mais pesadas ficam no fim da lista": "لفيلم مدته ساعتان، وللفيديوهات الأقصر بالتناسب. المصادر الأثقل تبقى في آخر القائمة",
+    "Automático ({n} GB)": "تلقائي ({n} غيغابايت)",
+    "{n} GB": "{n} غيغابايت",
+    "Sem limite": "بلا حد",
+    "{n} fonte acima do tamanho máximo ({gb} GB para 2 horas)": "مصدر واحد أكبر من الحد ({gb} غيغابايت لساعتين): {n}",
+    "{n} fontes acima do tamanho máximo ({gb} GB para 2 horas)": "مصادر أكبر من الحد ({gb} غيغابايت لساعتين): {n}",
+    "Vídeo adiantado: {n} s": "قراءة مسبقة: {n} ث",
+    "Vídeo adiantado: começando": "القراءة المسبقة تبدأ",
+    "Leitura adiantada desligada": "القراءة المسبقة متوقفة",
+    "Sem leitura adiantada: {why}": "بدون قراءة مسبقة: {why}",
+    "a TV não aceitou": "التلفاز لم يقبلها",
+    "o servidor do vídeo não responde": "خادم الفيديو لا يستجيب",
+    "reinicie a TV (segure o botão de ligar)": "أعد تشغيل التلفاز (اضغط مطولًا على زر التشغيل)",
+    "este arquivo não permite": "هذا الملف لا يسمح بذلك",
+    "o arquivo demorou a abrir": "استغرق فتح الملف وقتًا طويلًا"
   };
 
   // src/js/lib/i18n.js
@@ -5827,8 +5859,12 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
   }
 
   // src/js/lib/http.js
+  function siteOf(url3) {
+    return (String(url3).match(/^[a-z]+:\/\/(?:[^/?#]*@)?([^/?#]+)/i) || [])[1] || "";
+  }
   function request(method, url3, body, opts) {
     var o = opts || {};
+    var site = siteOf(url3);
     return new Promise(function (resolve, reject) {
       var xhr = new XMLHttpRequest();
       xhr.open(method, url3, true);
@@ -5844,13 +5880,13 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
             resolve(xhr.responseText ? JSON.parse(xhr.responseText) : null);
           } catch (e) {
             reject(new Error(t("JSON inválido de {url}", {
-              url: url3
+              url: site
             })));
           }
         } else {
           var err = new Error(t("HTTP {code} em {url}", {
             code: xhr.status,
-            url: url3
+            url: site
           }));
           err.status = xhr.status;
           reject(err);
@@ -5858,14 +5894,14 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
       };
       xhr.onerror = function () {
         var err = new Error(t("Falha de rede em {url}", {
-          url: url3
+          url: site
         }));
         err.status = 0;
         reject(err);
       };
       xhr.ontimeout = function () {
         var err = new Error(t("Tempo esgotado em {url}", {
-          url: url3
+          url: site
         }));
         err.status = 0;
         err.timeout = true;
@@ -6250,6 +6286,27 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
     var layer = top();
     return layer ? layer.current : null;
   }
+  function keepPlace(root, render) {
+    var layer = top();
+    var cur = layer && layer.current;
+    if (!cur || !root.contains(cur)) return render();
+    var key2 = cur.getAttribute("data-key");
+    var at = $$("[data-focus]", root).indexOf(cur);
+    var scroller = root.closest("[data-scroll-y]");
+    var y = scroller ? scroller.scrollTop : 0;
+    var track = cur.closest("[data-scroll-x]");
+    var x = track ? track.scrollLeft : 0;
+    render();
+    if (scroller) scroller.scrollTop = y;
+    var items = candidates(root);
+    var el = key2 && items.filter(function (n) {
+      return n.getAttribute("data-key") === key2;
+    })[0] || items[Math.min(at, items.length - 1)];
+    if (!el) return focusFirst(layer.root);
+    var now = el.closest("[data-scroll-x]");
+    if (now) now.scrollLeft = x;
+    focus(el);
+  }
   function focusFirst(root) {
     var layer = top();
     if (!layer) return;
@@ -6573,6 +6630,38 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
     return settings();
   }
 
+  // src/js/lib/episodes.js
+  var CREDITS = 0.9;
+  function sorted(videos) {
+    var season = function season(v) {
+      return v.season === 0 ? 9999 : v.season || 0;
+    };
+    return (videos || []).filter(function (v) {
+      return v && v.id;
+    }).slice().sort(function (a, b) {
+      return season(a) - season(b) || (a.episode || 0) - (b.episode || 0);
+    });
+  }
+  function nextAfter(list2, id, now) {
+    var i = list2.findIndex(function (v) {
+      return v.id === id;
+    });
+    var next2 = i >= 0 ? list2[i + 1] : null;
+    if (!next2 || next2.season === 0 && list2[i].season !== 0) return null;
+    var out = Date.parse(next2.released || "");
+    return out > now ? null : next2;
+  }
+  function toWatch(list2, state4, seen, now) {
+    var at = state4 && state4.video_id ? list2.find(function (v) {
+      return v.id === state4.video_id;
+    }) : null;
+    if (!at) return list2.find(function (v) {
+      return v.season !== 0;
+    }) || list2[0] || null;
+    if (state4.timeOffset > 0 || !(state4.flaggedWatched || seen(at.id))) return at;
+    return nextAfter(list2, at.id, now) || at;
+  }
+
   // src/js/api/stremio.js
   var API = "https://api.strem.io/api/";
   var LINK = "https://link.stremio.com/api/v2/";
@@ -6815,7 +6904,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
     var it = libraryItem(id);
     return !!(it && !it.removed);
   }
-  function saveProgress(meta, videoId, timeMs, durationMs, deltaWatchedMs) {
+  function saveProgress(meta, videoId, timeMs, durationMs, deltaWatchedMs, nextId) {
     var existing = libraryItem(meta.id);
     var item = existing ? clone(existing) : newLibraryItem(meta);
     var s = item.state;
@@ -6833,7 +6922,15 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
       s.flaggedWatched = 1;
       s.timesWatched = (s.timesWatched || 0) + 1;
     }
-    if (s.duration > 0 && s.timeOffset > s.duration * 0.95) s.timeOffset = 0;
+    if (s.duration > 0 && s.timeOffset > s.duration * CREDITS) {
+      s.timeOffset = 0;
+      if (nextId) {
+        s.video_id = nextId;
+        s.timeWatched = 0;
+        s.flaggedWatched = 0;
+        s.timeOffset = 1;
+      }
+    }
     if (!item.name && meta.name) item.name = meta.name;
     if (!item.poster && meta.poster) item.poster = meta.poster;
     item._mtime = nowIso();
@@ -7021,6 +7118,9 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
   function hasAudio() {
     return state.ok && state.audio;
   }
+  function hasStream() {
+    return state.ok && state.stream;
+  }
   function hasOrder() {
     return state.ok && state.order;
   }
@@ -7098,6 +7198,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
     checkedAt: 0,
     url: ""
   };
+  var checking = Promise.resolve();
   function baseUrl() {
     var u = (settings().serverUrl || "").trim();
     if (!u) return "";
@@ -7115,7 +7216,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
       };
       return Promise.resolve(status);
     }
-    return ready().then(function () {
+    var mine = ready().then(function () {
       return getJSON(through(u + "settings", 4e3), {
         timeout: 4e3,
         quiet: true
@@ -7136,6 +7237,8 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
       };
       return status;
     });
+    checking = mine;
+    return mine;
   }
   function isAvailable() {
     return status.ok && status.url === baseUrl();
@@ -7275,11 +7378,14 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
     return getJSON(url3, Object.assign({
       quiet: true
     }, opts)).catch(function (e) {
-      var p = corsProxyUrl(url3);
-      if (!p || e.status && e.status !== 0) throw e;
-      return getJSON(p, Object.assign({
-        quiet: true
-      }, opts));
+      if (e.status && e.status !== 0) throw e;
+      return checking.then(function () {
+        var p = corsProxyUrl(url3);
+        if (!p) throw e;
+        return getJSON(p, Object.assign({
+          quiet: true
+        }, opts));
+      });
     });
   }
   function needsServer(stream2) {
@@ -7544,13 +7650,13 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
       return getJSON(url(a, "stream", type, id), {
         timeout: 3e4
       }).then(function (r) {
-        var streams = (r && r.streams || []).map(function (s) {
+        var streams2 = (r && r.streams || []).map(function (s) {
           return Object.assign({
             addon: a.manifest.name || a.manifest.id
           }, s);
         });
-        if (onAddon) onAddon(a, streams);
-        return streams;
+        if (onAddon) onAddon(a, streams2);
+        return streams2;
       }).catch(function (e) {
         if (onAddon) onAddon(a, [], e);
         return [];
@@ -8599,6 +8705,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
     return h("div.card", {
       focusable: true,
       cls: o.wide ? "wide" : "",
+      "data-key": o.key || item.id || null,
       onSelect: o.onSelect,
       onFocus: o.onFocus
     }, [wrap, h("div.name", {
@@ -9687,7 +9794,14 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
 
   // src/js/lib/probe.js
   var lastMedia = null;
-  var lastStream = null;
+  var KEEP = 4;
+  var SAVE_MS = 6e4;
+  var streams = null;
+  var savedAt = 0;
+  var current4 = null;
+  function kept() {
+    return streams || (streams = getShared("lastStreams", []) || []);
+  }
   function yn(x) {
     return x ? "yes" : "no";
   }
@@ -9754,15 +9868,66 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
       return r.label + (r.sub ? " (" + r.sub + ")" : "");
     }).join(" ; "));
   }
-  function stream(rows2) {
-    lastStream = rows2;
+  function stream(rows2, about2) {
+    var list2 = kept();
+    if (!current4 || current4.title !== about2.title || current4.size !== about2.size) {
+      current4 = {
+        title: about2.title,
+        size: about2.size
+      };
+      list2.unshift(current4);
+      list2.length = Math.min(list2.length, KEEP);
+      savedAt = 0;
+    }
+    current4.at = Date.now();
+    current4.rows = rows2;
+    if (Date.now() - savedAt >= SAVE_MS) save();
+  }
+  function streamOver() {
+    if (current4) save();
+    current4 = null;
+  }
+  function save() {
+    savedAt = Date.now();
+    setShared("lastStreams", kept());
+  }
+  function about(s) {
+    var d = new Date(s.at);
+    var two = function two(n) {
+      return ("0" + n).slice(-2);
+    };
+    return s.title + (s.size ? " · " + (s.size / 1073741824).toFixed(1) + " GB" : "") + " · " + d.getFullYear() + "-" + two(d.getMonth() + 1) + "-" + two(d.getDate()) + " " + two(d.getHours()) + ":" + two(d.getMinutes());
+  }
+  function streamRows() {
+    var list2 = kept();
+    if (!list2.length) return null;
+    var line = function line(s, start4) {
+      return ((s.rows || []).filter(function (r) {
+        return r.label.indexOf(start4) === 0;
+      })[0] || {
+        label: ""
+      }).label;
+    };
+    var earlier = list2.slice(1).map(function (s) {
+      return {
+        label: about(s),
+        sub: ["Stalls:", "Read ahead:", "Ran out of film:"].map(function (x) {
+          return line(s, x);
+        }).filter(Boolean).join(" · ")
+      };
+    });
+    return [{
+      label: about(list2[0])
+    }].concat(list2[0].rows || [], earlier.length ? [{
+      label: "Before that:"
+    }].concat(earlier) : []);
   }
   function report() {
     return loadWebapis().then(function () {
       return {
         environment: environment(),
         media: lastMedia,
-        stream: lastStream
+        stream: streamRows()
       };
     });
   }
@@ -11049,6 +11214,9 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
   function needsRestart() {
     return isTizen() && !missing() && !hasOrder();
   }
+  function unreachable() {
+    return missing() || !hasStream();
+  }
   function canOrder() {
     return hasOrder();
   }
@@ -11058,24 +11226,39 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
 
   // src/js/lib/steady.js
   var ENOUGH_S = 2;
+  var TRICKLE_S = 5;
+  var COMFORT_S = 20;
+  var COMFORT_SHARE = 0.6;
+  var REST_MS = 5 * 60 * 1e3;
   function eligible(url3) {
     return /^https?:\/\//i.test(url3 || "") && !/\.(m3u8?|mpd)([?#]|$)/i.test(url3);
   }
   function starved(state4) {
     return !state4 || !state4.active || state4.ahead < state4.need * ENOUGH_S;
   }
+  function fault(state4) {
+    if (!state4) return "";
+    if (!state4.asked) return "tv";
+    return state4.waiting || state4.errors > 0 ? "host" : "tv";
+  }
+  function comfortable(state4) {
+    return !!state4 && !!state4.active && (state4.ahead >= state4.need * COMFORT_S || state4.ahead >= state4.window * COMFORT_SHARE);
+  }
   function Judge() {
     var withData = 0;
     var without = 0;
-    var waits = 0;
+    var had = -1;
     return {
       // what: the answer of lib/streamwatch.js to a stall. Returns what to do about it: the same, or
-      // 'leave' when reading ahead isn't working out for this film: back to the plain link.
+      // 'leave' when next to nothing comes in through the helper: the plain link, for a while.
       stall: function stall(what, state4) {
         var dry = starved(state4);
         if (dry) without++;else withData++;
         if (what !== "reconnect" || !dry) return what;
-        return ++waits > 1 ? "leave" : "stall";
+        var bytes = state4 ? state4.bytes : 0;
+        var stuck = had >= 0 && bytes - had < (state4 ? state4.need * TRICKLE_S : 1);
+        had = stuck ? -1 : bytes;
+        return stuck ? "leave" : "stall";
       },
       summary: function summary() {
         return {
@@ -11114,9 +11297,11 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
 
   // src/js/lib/tvtrials.js
   var KEY3 = "tvTrials";
-  var VERSION = 12;
+  var VERSION = 15;
   var REFUSALS = 2;
-  var WEEK_MS = 7 * 24 * 3600 * 1e3;
+  var REFUSALS_PROVEN = 4;
+  var DAY_MS = 24 * 3600 * 1e3;
+  var WEEK_MS = 7 * DAY_MS;
   function entry(record2, kind) {
     var e = record2 && record2[kind];
     return e && e.v === VERSION ? e : {
@@ -11128,7 +11313,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
   }
   function worthTrying(record2, kind, now) {
     var e = entry(record2, kind);
-    return e.no < REFUSALS || now - e.at > WEEK_MS;
+    return e.no < (e.yes ? REFUSALS_PROVEN : REFUSALS) || now - e.at > (e.yes ? DAY_MS : WEEK_MS);
   }
   function after(record2, kind, played, now) {
     var e = entry(record2, kind);
@@ -11230,6 +11415,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
     var seen = {};
     var running = 0;
     var stopped = false;
+    var held = false;
     function pump() {
       var _loop5 = function _loop5() {
           var next2 = null;
@@ -11252,7 +11438,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
           });
         },
         _ret2;
-      while (!stopped && running < limit) {
+      while (!stopped && !held && running < limit) {
         _ret2 = _loop5();
         if (_ret2) return _ret2.v;
       }
@@ -11282,6 +11468,10 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
       },
       busy: function busy() {
         return running > 0 || Object.keys(waiting2).length > 0;
+      },
+      hold: function hold(on2) {
+        held = on2;
+        pump();
       },
       stop: function stop() {
         stopped = true;
@@ -11411,7 +11601,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
 
   // src/js/views/player.js
   var HIDE_MS = 5e3;
-  var SAVE_MS = 15e3;
+  var SAVE_MS2 = 15e3;
   var TV_SWITCH_AFTER_MS = 2500;
   var TV_SWITCH_STEP_MS = 800;
   function openPlayer(opts) {
@@ -11544,6 +11734,9 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
     var fed = false;
     var refused = [];
     var steadyOff = false;
+    var steadyRestUntil = 0;
+    var trackRestUntil = 0;
+    var toldOff = false;
     var steadyState = null;
     var steadyJudge = Judge();
     var ownTrack = null;
@@ -11567,11 +11760,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
       nextBtn.style.display = opts.isSeries && nextVideo() ? "" : "none";
     }
     function nextVideo() {
-      var vids = sortedVideos(meta);
-      var i = vids.findIndex(function (v) {
-        return v.id === video.id;
-      });
-      return i >= 0 && i + 1 < vids.length ? vids[i + 1] : null;
+      return opts.isSeries ? nextAfter(sortedVideos(meta), video.id, Date.now()) : null;
     }
     function start4() {
       setTitle();
@@ -11592,6 +11781,9 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
       fed = false;
       refused = [];
       steadyOff = false;
+      steadyRestUntil = 0;
+      trackRestUntil = 0;
+      toldOff = false;
       steadyState = null;
       steadyJudge = Judge();
       ownTrack = null;
@@ -11732,7 +11924,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
       return fileAudioAsked;
     }
     function canGiveTrack() {
-      return !!fileAudio && !triedTranscode && !trackRefused && canOrder() && worthTrying2("track");
+      return !!fileAudio && !triedTranscode && !trackRefused && Date.now() >= trackRestUntil && canOrder() && worthTrying2("track");
     }
     function openTrack(index) {
       currentAudio = index;
@@ -11746,7 +11938,18 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
       set(KEY3, after(get(KEY3, {}), kind, played, Date.now()));
     }
     function maySteady() {
-      return !viaServer && !triedTranscode && !steadyOff && worthTrying2("all") && settings().steadyStream !== false && eligible(mediaUrl);
+      return steadyFits() && !steadyOff && Date.now() >= steadyRestUntil && worthTrying2("all") && settings().steadyStream !== false;
+    }
+    function steadyFits() {
+      return !viaServer && !triedTranscode && !!mediaUrl && eligible(mediaUrl);
+    }
+    function whyNotSteady() {
+      if (fed || !steadyFits()) return "";
+      if (settings().steadyStream === false) return "user";
+      if (steadyOff || !worthTrying2("all")) return "tv";
+      if (Date.now() < steadyRestUntil) return "host";
+      if (!helperFile) return unreachable() ? "helper" : "late";
+      return helperFile.stream ? "late" : "file";
     }
     function addressNow() {
       fed = !!helperFile && helperFile.stream && maySteady();
@@ -11777,23 +11980,53 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
     }
     function refuseHelper(how, detail) {
       var kind = ownTrack !== null ? "track" : "all";
-      log.warn("A TV não abriu o vídeo pelo ajudante (" + kind + "): " + (how || "sem dados"));
-      if (how) {
-        var entry2 = {
-          kind: kind,
-          how: how,
-          asked: "",
-          detail: detail || ""
-        };
-        refused.push(entry2);
-        if (fed) askSteady().then(function () {
-          return steadyState && (entry2.asked = "asked the helper " + steadyState.asked + " times, took " + Math.round(steadyState.taken / 1024) + " KB");
-        });
-      }
-      if (ownTrack !== null) trackRefused = true;
-      if (!how || ownTrack === null) steadyOff = true;
+      log.warn("A TV não abriu o vídeo pelo ajudante (" + kind + "): " + how);
+      var entry2 = {
+        kind: kind,
+        how: how,
+        asked: "",
+        detail: detail || ""
+      };
+      refused.push(entry2);
+      if (fed && steadyState) entry2.asked = "asked the helper " + steadyState.asked + " times, took " + Math.round(steadyState.taken / 1024) + " KB";
+      if (ownTrack !== null) trackRefused = true;else steadyOff = true;
       ownTrack = null;
       reopenAt(whereNow());
+    }
+    function restHelper(pos) {
+      log.warn("Leitura adiantada: sem dados do servidor do vídeo; link direto por " + REST_MS / 6e4 + " min");
+      if (!fed) {
+        trackRefused = true;
+        ownTrack = null;
+      } else {
+        steadyRestUntil = Date.now() + REST_MS;
+        if (!hasPlayed && ownTrack !== null) {
+          trackRestUntil = steadyRestUntil;
+          ownTrack = null;
+        }
+      }
+      noteStream();
+      reopenAt(pos);
+    }
+    function backToSteady() {
+      if (fed || !maySteady()) return false;
+      if (!helperFile) {
+        readFileAudio();
+        return false;
+      }
+      if (!helperFile.stream) return false;
+      var src = currentAudio !== null && canGiveTrack() && fileAudio.audio[currentAudio] ? openTrack(currentAudio) : addressNow();
+      if (!fed) return false;
+      log.info("Leitura adiantada: de volta");
+      reopenAt(videoEl.currentTime, {
+        src: src
+      });
+      return true;
+    }
+    function whoseFault(otherwise) {
+      return fed ? askSteady().then(function () {
+        return fault(steadyState);
+      }) : Promise.resolve(otherwise);
     }
     var HEADER_MS = 15e3;
     var DATA_MS = 25e3;
@@ -11801,10 +12034,23 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
       clearInterval(helperTimer);
       if (!throughHelper()) return;
       var opened = Date.now();
+      var opening = openings;
+      var waiting2 = function waiting2() {
+        return alive && opening === openings && throughHelper();
+      };
+      var asked = false;
       helperTimer = setInterval(function () {
-        if (!alive || !throughHelper() || videoEl.readyState >= 3) return clearInterval(helperTimer);
+        if (!waiting2() || videoEl.readyState >= 3) return clearInterval(helperTimer);
         var waited = Date.now() - opened;
-        if (videoEl.readyState < 1 && waited >= HEADER_MS) refuseHelper("no answer in " + HEADER_MS / 1e3 + " s");else if (waited >= DATA_MS) refuseHelper("");
+        if (waited >= DATA_MS) {
+          clearInterval(helperTimer);
+          restHelper(whereNow());
+        } else if (videoEl.readyState < 1 && waited >= HEADER_MS && !asked) {
+          asked = true;
+          whoseFault("").then(function (who) {
+            if (who === "tv" && waiting2() && videoEl.readyState < 1) refuseHelper("no answer in " + HEADER_MS / 1e3 + " s");
+          });
+        }
       }, 500);
     }
     function whereNow() {
@@ -12079,6 +12325,8 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
           selectEmbeddedAudio(idx);
         } else scheduleAudioPick();
         if (ownTrack !== null) checkOwnTrack();
+        if (fed) askSteady();
+        tellSteady();
         setTimeout(function () {
           return alive && media(videoEl);
         }, 6e3);
@@ -12233,9 +12481,20 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
       log.warn("Erro de vídeo", err && err.code, mediaUrl);
       if (!alive) return;
       if (throughHelper()) {
-        if (!hasPlayed || Date.now() - helperRetried < 6e4) return refuseHelper("error " + (err ? err.code : "?"), err && err.message ? String(err.message).slice(0, 80) : "");
-        helperRetried = Date.now();
-        return reopenAt(whereNow());
+        clearInterval(helperTimer);
+        if (hasPlayed && Date.now() - helperRetried >= 6e4) {
+          helperRetried = Date.now();
+          return reopenAt(whereNow());
+        }
+        var opening = openings;
+        var pos = whereNow();
+        var how = "error " + (err ? err.code : "?");
+        var detail = err && err.message ? String(err.message).slice(0, 80) : "";
+        whoseFault("tv").then(function (who) {
+          if (!alive || opening !== openings) return;
+          if (hasPlayed || who !== "tv") restHelper(pos);else refuseHelper(how, detail);
+        });
+        return;
       }
       if (!hasPlayed && opts.fallbacks && opts.fallbacks.length) {
         stream2 = opts.fallbacks.shift();
@@ -12418,7 +12677,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
         }
         recoveries++;
         lastRecoveryAt = Date.now();
-        if (fed && (recoveries >= 2 || starved(steadyState))) steadyOff = true;
+        if (fed && (recoveries >= 2 || starved(steadyState))) steadyRestUntil = Date.now() + REST_MS;
         diag("travado-recuperando#" + recoveries);
         reopenAt(pos);
       }
@@ -12439,6 +12698,9 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
         return embLoaders[i].reading();
       }) || !!checker && checker.pcReading();
     }
+    function pcHasRoom() {
+      return !fed || comfortable(steadyState);
+    }
     function onStall(what) {
       if (!what) return;
       if (!fed) return actOnStall(what);
@@ -12446,12 +12708,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
       askSteady().then(function () {
         if (!alive || opening !== openings) return;
         var verdict2 = steadyJudge.stall(what, steadyState);
-        if (verdict2 === "leave") {
-          log.warn("Leitura adiantada: também sem dados; voltando ao link direto");
-          steadyOff = true;
-          noteStream();
-          reopenAt(videoEl.currentTime);
-        } else actOnStall(verdict2);
+        if (verdict2 === "leave") restHelper(videoEl.currentTime);else actOnStall(verdict2);
       });
     }
     function askSteady() {
@@ -12463,6 +12720,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
     function actOnStall(what) {
       diag("sem-dados:" + what + (pcReading() ? ":pc-lendo" : "") + (fed && steadyState ? ":adiantado=" + Math.round(steadyState.ahead / 1048576) + "MB" : ""));
       noteStream();
+      if (backToSteady()) return;
       if (what === "stall" && renewEvery() && renewNow(carried(), renewEvery(), "stall")) {
         renewAt(videoEl.currentTime, false);
         return;
@@ -12527,6 +12785,36 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
       });
       noteStream();
     }
+    var OFF_WHY = {
+      tv: "a TV não aceitou",
+      host: "o servidor do vídeo não responde",
+      helper: "reinicie a TV (segure o botão de ligar)",
+      file: "este arquivo não permite",
+      late: "o arquivo demorou a abrir"
+    };
+    function steadyLine() {
+      if (fed) return {
+        text: steadyState && steadyState.need > 0 ? t("Vídeo adiantado: {n} s", {
+          n: Math.round(steadyState.ahead / steadyState.need)
+        }) : t("Vídeo adiantado: começando")
+      };
+      var why = whyNotSteady();
+      if (!why) return null;
+      return why === "user" ? {
+        text: t("Leitura adiantada desligada")
+      } : {
+        text: t("Sem leitura adiantada: {why}", {
+          why: t(OFF_WHY[why])
+        }),
+        warn: true
+      };
+    }
+    function tellSteady() {
+      var line = steadyLine();
+      if (toldOff || !line || !line.warn) return;
+      toldOff = true;
+      toast(line.text, 6e3);
+    }
     function gbText(bytes) {
       return (bytes / GB).toFixed(1) + " GB";
     }
@@ -12543,12 +12831,19 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
       rows2.push({
         label: "TV buffer ahead: " + (ahead.n ? Math.round(ahead.sum / ahead.n) + " s (" + Math.round(ahead.min) + "–" + Math.round(ahead.max) + ")" : "not reported")
       });
-      if (fed || steadyState) rows(steadyState, steadyJudge.summary()).forEach(function (r) {
-        return rows2.push(r);
-      });
       if (!fed) rows2.push({
-        label: "Read ahead: " + (steadyOff ? "given up for this video" : !worthTrying2("all") ? "left out, this TV refused it" : settings().steadyStream === false ? "off" : "not in use"),
+        label: "Read ahead: " + ({
+          user: "off in Settings",
+          tv: steadyOff ? "the TV turned it down" : "left out, the TV turned it down before",
+          host: "resting, nothing came in",
+          helper: "no helper: restart the TV",
+          file: "not possible with this file",
+          late: "the file took too long to open"
+        }[whyNotSteady()] || "not meant for this stream"),
         sub: "file read by the helper: " + status4() + " · read ahead: " + describe2(get(KEY3, {}), "all")
+      });
+      if (steadyState && (fed || steadyState.requests)) rows(steadyState, steadyJudge.summary()).forEach(function (r) {
+        return rows2.push(r);
       });
       var every = renewEvery();
       var perSec = rate(fileBytes(stream2), videoEl.duration);
@@ -12578,7 +12873,10 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
         label: "Subtitle pre-load: " + preload
       });
       rows2.push(syncRow());
-      stream(rows2);
+      stream(rows2, {
+        title: (meta.name || "") + (opts.isSeries ? " " + epLabel(video.season, video.episode) : ""),
+        size: fileBytes(stream2)
+      });
     }
     var audioAfterReopen = null;
     function reopenAt(pos, how) {
@@ -12704,6 +13002,11 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
           })
         }));
       }
+      var line = hasPlayed && steadyLine();
+      if (line) clockEl.appendChild(h("small", {
+        cls: "p-steady" + (line.warn ? " warn" : ""),
+        text: line.text
+      }));
     }
     function showControls(focusEl) {
       if (!controlsOn) {
@@ -13130,7 +13433,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
         var d = videoEl.duration;
         checker.start(isFinite(d) && d > 900 ? Math.min(now, d - 780) : now);
       }
-      checker.tick(hasPlayed && watch.pcMayRead(nowMs, false), now);
+      checker.tick(hasPlayed && watch.pcMayRead(nowMs, false) && pcHasRoom(), now);
       if (syncHeld && !checker.needsTrack()) {
         syncHeld = false;
         pruneEmbLoaders();
@@ -13520,7 +13823,8 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
       watchedDelta = 0;
       if (meta.id === "dev") return;
       record(video.id, videoEl.currentTime / d);
-      saveProgress(meta, video.id, videoEl.currentTime * 1e3, d * 1e3, delta);
+      var next2 = nextVideo();
+      saveProgress(meta, video.id, videoEl.currentTime * 1e3, d * 1e3, delta, next2 && next2.id);
     }
     function onKey(e) {
       var k = e.keyCode;
@@ -13612,7 +13916,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
             tickRenew(nowMs, now);
             Object.keys(embLoaders).forEach(function (i) {
               var shown = !!currentSub.extracted && currentSub.index === Number(i);
-              if (hasPlayed && watch.pcMayRead(nowMs, shown)) embLoaders[i].want(heldForSync(Number(i)) ? checker.wantAt() : now);else embLoaders[i].rest();
+              if (hasPlayed && watch.pcMayRead(nowMs, shown) && (shown || pcHasRoom())) embLoaders[i].want(heldForSync(Number(i)) ? checker.wantAt() : now);else embLoaders[i].rest();
             });
             tickSyncCheck(nowMs, now);
             if (++ticks % 20 === 0 && hasPlayed) {
@@ -13626,7 +13930,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
           }, 250);
           saveTimer = setInterval(function () {
             if (!videoEl.paused) saveProgress2();
-          }, SAVE_MS);
+          }, SAVE_MS2);
           watchTimer = setInterval(watchdog, 2e3);
           if ("") statusTimer = setInterval(function () {
             return !videoEl.paused && diag("status");
@@ -13654,6 +13958,8 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
         stop();
         stopEmbLoaders();
         if (checker) checker.stop();
+        if (hasPlayed) noteStream();
+        streamOver();
         try {
           videoEl.pause();
           videoEl.removeAttribute("src");
@@ -13862,6 +14168,23 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
         frame.src = "about:blank";
       }
     };
+  }
+
+  // src/js/lib/sourcesize.js
+  var GB2 = 1024 * 1024 * 1024;
+  var FILM_MIN = 120;
+  var AUTO_GB = 25;
+  var CHOICES2 = ["auto", 5, 8, 10, 15, 20, 35, 0];
+  function limitGB(setting) {
+    if (setting === void 0 || setting === null || setting === "" || setting === "auto") return AUTO_GB;
+    return Number(setting) > 0 ? Number(setting) : 0;
+  }
+  function mbps(bytes, minutes) {
+    return bytes > 0 && minutes > 0 ? bytes * 8 / (minutes * 60) / 1e6 : 0;
+  }
+  function tooHeavy(bytes, minutes, setting) {
+    var gb = limitGB(setting);
+    return gb > 0 && mbps(bytes, minutes) > mbps(gb * GB2, FILM_MIN);
   }
 
   // src/js/lib/presync.js
@@ -14208,18 +14531,13 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
     push(DetailsView(type, id, opts || {}));
   }
   function sortedVideos(meta) {
-    return (meta.videos || []).filter(function (v) {
-      return v && v.id;
-    }).slice().sort(function (a, b) {
-      var sa = a.season === 0 ? 9999 : a.season || 0;
-      var sb = b.season === 0 ? 9999 : b.season || 0;
-      return sa - sb || (a.episode || 0) - (b.episode || 0);
-    });
+    return sorted(meta.videos);
   }
   var SMART_WAIT_MS = 1e4;
   var SMART_FALLBACKS = 4;
   var AUTO_PROBES = 6;
   var PROBE_DWELL_MS = 700;
+  var SERVER_FRESH_MS = 3e4;
   function DetailsView(type, id, opts) {
     var el = h("div.view");
     var bg = h("img.details-bg", {
@@ -14251,17 +14569,8 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
       return meta.behaviorHints && meta.behaviorHints.defaultVideoId || meta.id;
     }
     function nextUpVideo() {
-      var vids = sortedVideos(meta);
       var li = libraryItem(meta.id);
-      if (li && li.state && li.state.video_id) {
-        var i = vids.findIndex(function (v) {
-          return v.id === li.state.video_id;
-        });
-        if (i >= 0) return vids[i];
-      }
-      return vids.filter(function (v) {
-        return v.season !== 0;
-      })[0] || vids[0];
+      return toWatch(sortedVideos(meta), li && li.state, isWatched, Date.now());
     }
     function renderInfo() {
       clear(info2);
@@ -14562,6 +14871,9 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
       var mins = (hMatch ? parseInt(hMatch[1], 10) * 60 : 0) + (mMatch ? parseInt(mMatch[1], 10) : 0);
       return mins || (isSeries() ? 45 : 110);
     }
+    function tooHeavy2(s) {
+      return tooHeavy(fileBytes(s), runtimeMinutes(), settings().sourceLimit);
+    }
     function streamBadges(s) {
       var text = (s.name || "") + " " + (s.title || s.description || "");
       var out = [];
@@ -14583,15 +14895,11 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
         t: mute,
         warn: true
       });
-      var m = text.match(/(\d+(?:[.,]\d+)?)\s*(GB|MB)\b/i);
-      if (m) {
-        var mb2 = parseFloat(m[1].replace(",", ".")) * (m[2].toUpperCase() === "GB" ? 1024 : 1);
-        var mbps = Math.round(mb2 * 8 / (runtimeMinutes() * 60));
-        if (mbps > 0) out.push({
-          t: "~" + mbps + " Mbps",
-          warn: mbps > 30
-        });
-      }
+      var mbps2 = Math.round(mbps(fileBytes(s), runtimeMinutes()));
+      if (mbps2 > 0) out.push({
+        t: "~" + mbps2 + " Mbps",
+        warn: tooHeavy2(s)
+      });
       return out;
     }
     function probeOn() {
@@ -14700,7 +15008,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
       var items = list2.querySelectorAll(".stream");
       var n = 0;
       for (var i = 0; i < items.length && n < AUTO_PROBES; i++) {
-        if (items[i].classList.contains("disabled") || !canProbe(items[i].__stream)) continue;
+        if (items[i].classList.contains("disabled") || items[i].__folded || !canProbe(items[i].__stream)) continue;
         n++;
         wantProbe(items[i], i);
       }
@@ -14798,7 +15106,9 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
           addon: a,
           el: el2,
           count: 0,
-          done: false
+          done: false,
+          folded: [],
+          more: null
         };
       });
       var loadingLine = spinnerLine(t("Buscando fontes nos addons..."));
@@ -14835,14 +15145,15 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
             var heavy = badges.some(function (b) {
               return b.t === "4K" || b.t === "HDR";
             });
+            var over = tooHeavy2(s) ? fileBytes(s) : 0;
             out.push({
               s: s,
-              key: [needs ? 1 : 0, warn ? 1 : 0, heavy ? 1 : 0, gi, si]
+              key: [over, needs ? 1 : 0, warn ? 1 : 0, heavy ? 1 : 0, gi, si]
             });
           });
         });
         out.sort(function (x, y) {
-          for (var i = 0; i < 5; i++) if (x.key[i] !== y.key[i]) return x.key[i] - y.key[i];
+          for (var i = 0; i < 6; i++) if (x.key[i] !== y.key[i]) return x.key[i] - y.key[i];
           return 0;
         });
         return out.map(function (c) {
@@ -14889,6 +15200,36 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
         });
         filterBtn.textContent = (g ? g.addon.manifest.name : t("Todos")) + " ▾";
       }
+      function foldHeavy(g) {
+        if (!g.folded.length) return;
+        g.folded.forEach(function (row) {
+          return row.__folded = true;
+        });
+        g.more = h("div.stream-more", {
+          focusable: true,
+          text: t(g.folded.length > 1 ? "{n} fontes acima do tamanho máximo ({gb} GB para 2 horas)" : "{n} fonte acima do tamanho máximo ({gb} GB para 2 horas)", {
+            n: g.folded.length,
+            gb: limitGB(settings().sourceLimit)
+          }) + " ▾",
+          onSelect: function onSelect() {
+            var first = g.folded[0];
+            unfold(g);
+            focus(first);
+          }
+        });
+        g.el.appendChild(g.more);
+      }
+      function unfold(g) {
+        if (!g.more) return;
+        g.el.removeChild(g.more);
+        g.more = null;
+        g.folded.forEach(function (row) {
+          row.__folded = false;
+          g.el.appendChild(row);
+        });
+        g.folded = [];
+        loadVisibleImages(list2);
+      }
       function firstVisibleItem() {
         var items = list2.querySelectorAll(".stream");
         for (var i = 0; i < items.length; i++) if (items[i].offsetParent !== null && !items[i].classList.contains("disabled")) return items[i];
@@ -14929,11 +15270,12 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
         });
       }
       status5();
-      (serverOk ? Promise.resolve() : check().then(function (r) {
+      var justAsked = Date.now() - lastStatus().checkedAt < SERVER_FRESH_MS;
+      (serverOk || justAsked ? Promise.resolve() : check().then(function (r) {
         return serverOk = r.ok;
       })).then(function () {
         status5();
-        return fetchStreams(meta.type, video.id, function (addon, streams) {
+        return fetchStreams(meta.type, video.id, function (addon, streams2) {
           if (!alive || streamsVideo !== video) return;
           pendingCount--;
           var g = groups.find(function (x) {
@@ -14941,12 +15283,14 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
           });
           if (g) {
             g.done = true;
-            g.count = streams.length;
-            g.streams = streams;
-            streams.forEach(function (s) {
+            g.count = streams2.length;
+            g.streams = streams2;
+            streams2.forEach(function (s) {
               all3.push(s);
-              g.el.appendChild(streamItem(s, video, serverOk, all3));
+              var item = streamItem(s, video, serverOk, all3);
+              if (tooHeavy2(s)) g.folded.push(item);else g.el.appendChild(item);
             });
+            foldHeavy(g);
           }
           if (focusFirst2 && (!autoFocused || current2() === autoFocused)) {
             var first = firstVisibleItem();
@@ -14959,7 +15303,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
             if (loadingLine.parentNode) list2.removeChild(loadingLine);
             if (!all3.length) list2.appendChild(h("div.loading-line", {
               text: t("Nenhuma fonte encontrada.")
-            }));
+            }));else if (!list2.querySelector(".stream:not(.disabled)")) groups.forEach(unfold);
           }
           status5();
           decideSmart(false);
@@ -15016,6 +15360,8 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
       return row;
     }
     function play(video, stream2, all3, fallbacks, pick2) {
+      clearTimeout(probeTimer);
+      if (probeQueue) probeQueue.hold(true);
       var li = libraryItem(meta.id);
       var resumeMs = li && li.state && li.state.video_id === video.id ? li.state.timeOffset : 0;
       var start4 = function start4(ms) {
@@ -15040,10 +15386,17 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
         }, {
           label: t("Começar do início"),
           value: 0
-        }], {
+        }],
+        // Backed out of: the list is on screen again (after a pick, the player has covered it).
+        {
           center: true,
           onPick: function onPick(v) {
             return start4(v);
+          },
+          onClose: function onClose() {
+            return setTimeout(function () {
+              return probeQueue && !el.classList.contains("hidden") && probeQueue.hold(false);
+            }, 0);
           }
         });
       } else start4(0);
@@ -15116,7 +15469,12 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
         testSource(cur);
         return true;
       },
+      onHide: function onHide() {
+        clearTimeout(probeTimer);
+        if (probeQueue) probeQueue.hold(true);
+      },
       onShow: function onShow() {
+        if (probeQueue) probeQueue.hold(false);
         if (meta && watchBtn) updateButtons();
         loadVisibleImages(panel, 300);
         if (mode === "streams") Array.prototype.forEach.call(panel.querySelectorAll(".stream"), function (row) {
@@ -15285,6 +15643,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
 
   // src/js/views/home.js
   var ROTATE_MS = 8e3;
+  var BOARD_MS = 3 * 36e5;
   function HomeView() {
     var el = h("div.view");
     var scroller = h("div.scroll-y", {
@@ -15306,6 +15665,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
     scroller.appendChild(rows2);
     el.appendChild(scroller);
     var loadedBoard = false;
+    var boardAt = 0;
     var lastSync = Date.now();
     function syncContinue() {
       if (!isLoggedIn() || Date.now() - lastSync < 6e4) return;
@@ -15339,6 +15699,9 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
       }).catch(function () {});
     }
     function renderNew() {
+      keepPlace(neRow, drawNew);
+    }
+    function drawNew() {
       clear(neRow);
       if (!newList.length) {
         neRow.style.display = "none";
@@ -15358,6 +15721,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
           poster: e.poster
         }, {
           wide: true,
+          key: e.videoId,
           image: e.thumbnail || e.background || e.poster,
           title: e.name + " · " + epLabel(e.season, e.episode),
           onSelect: function onSelect() {
@@ -15432,6 +15796,9 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
       });
     }
     function renderContinue() {
+      keepPlace(cwRow, drawContinue);
+    }
+    function drawContinue() {
       clear(cwRow);
       var items = continueWatching().slice(0, 20);
       if (!items.length) {
@@ -15474,6 +15841,13 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
     }
     var pending3 = [];
     var active2 = 0;
+    function retryFailed() {
+      pending3.forEach(function (p) {
+        if (p.state !== "failed") return;
+        p.state = "idle";
+        p.row.style.display = "";
+      });
+    }
     function loadNearby() {
       if (el.offsetParent === null) return;
       var limit = window.innerHeight * 2.2;
@@ -15487,8 +15861,8 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
           if (p.row.getBoundingClientRect().top > limit) return 1; // break
           p.state = "loading";
           active2++;
-          p.load().then(function () {
-            p.state = "done";
+          p.load().then(function (ok) {
+            p.state = ok ? "done" : "failed";
             active2--;
             loadNearby();
           });
@@ -15502,6 +15876,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
     }
     function renderBoard() {
       loadedBoard = true;
+      boardAt = Date.now();
       pending3 = [];
       clear(rows2);
       rows2.appendChild(spinnerLine(t("Carregando catálogos...")));
@@ -15535,7 +15910,10 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
         renderNew();
         loadNew(false);
         publishBrowse();
-        if (!loadedBoard) renderBoard();
+        if (!loadedBoard) renderBoard();else {
+          retryFailed();
+          loadNearby();
+        }
         heroUi.resume();
         loadVisibleImages(el);
       },
@@ -15545,10 +15923,13 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
       onScroll: function onScroll() {
         return loadNearby();
       },
-      // Chamado quando um vídeo começa: solta as fileiras (o catálogo volta do cache ao retornar).
+      // Chamado quando um vídeo começa. The rows' pictures were let go when this screen was hidden
+      // (router.js), and that is where the memory is; the rows themselves stay, so that the viewer comes
+      // back to the title they left from. Only after hours are they fetched afresh.
       freeMemory: function freeMemory() {
         stop2();
         newLoadedAt = 0;
+        if (Date.now() - boardAt < BOARD_MS) return;
         pending3 = [];
         clear(rows2);
         loadedBoard = false;
@@ -15594,7 +15975,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
         track.classList.remove("pending");
         if (!metas.length) {
           if (row.parentNode) parent.removeChild(row);
-          return;
+          return true;
         }
         metas.slice(0, ROW_LIMIT).forEach(function (m) {
           track.appendChild(card(m, {
@@ -15617,8 +15998,10 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
           })]));
         }
         loadVisibleImages(row);
+        return true;
       }).catch(function () {
-        if (row.parentNode) parent.removeChild(row);
+        row.style.display = "none";
+        return false;
       });
     };
     return {
@@ -15979,6 +16362,9 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
       });
     }
     function renderGrid() {
+      keepPlace(grid, drawGrid);
+    }
+    function drawGrid() {
       clear(grid);
       var items = cachedLibrary().filter(function (it) {
         return !it.removed && (filter === "all" || it.type === filter);
@@ -16026,7 +16412,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
   var REPO = "ArturSenna/kai";
   var REPO_URL = "https://github.com/" + REPO;
   var VERSION2 = "1.2.0";
-  var BUILD = "2026-12-26T18:12:34.428Z";
+  var BUILD = "2026-12-26T22:59:49.224Z";
   var RAW = "https://raw.githubusercontent.com/" + REPO + "/main/";
   var PURGE = "https://purge.jsdelivr.net/gh/" + REPO + "/";
   var FILES = ["package.json", "dist/index.html", "dist/loader.js", "dist/app.js", "dist/app.css", "dist/remote-service.js", "dist/build.json", "dist/jassub/jassub-worker.js"];
@@ -16871,6 +17257,20 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
         auto: t("Automático"),
         off: t("Desligado")
       }[s.skipMode] || t("Automático"));
+      var sizeId = s.sourceLimit === void 0 || s.sourceLimit === null ? "auto" : s.sourceLimit;
+      var sizeLabel = function sizeLabel(v) {
+        return v === "auto" ? t("Automático ({n} GB)", {
+          n: AUTO_GB
+        }) : v ? t("{n} GB", {
+          n: v
+        }) : t("Sem limite");
+      };
+      choose(t("Tamanho máximo das fontes"), t("Para um filme de 2 horas; vídeos mais curtos, em proporção. As mais pesadas ficam no fim da lista"), CHOICES2.map(function (v) {
+        return {
+          id: v,
+          label: sizeLabel(v)
+        };
+      }), "sourceLimit", sizeId, sizeLabel(sizeId));
       flag(t("Ler o vídeo adiantado"), t("A TV busca o arquivo em pedaços e troca sozinha as conexões lentas, antes de a imagem parar"), "steadyStream", s.steadyStream !== false);
       var renewGB = s.reopenEveryGB === void 0 || s.reopenEveryGB === null ? DEFAULT_GB : Number(s.reopenEveryGB);
       var gbLabel = function gbLabel(gb) {
@@ -16923,7 +17323,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
         return menu(t("Addons ativos"), list2.map(function (a) {
           return {
             label: a.manifest.name || a.manifest.id,
-            sub: a.transportUrl
+            sub: siteOf(a.transportUrl)
           };
         }), {});
       }));
@@ -17229,7 +17629,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
     scroller.appendChild(grid);
     el.appendChild(scroller);
     var mode = "anime";
-    var current4 = 0;
+    var current5 = 0;
     var token = 0;
     function label(offset) {
       if (offset === 0) return t("Hoje");
@@ -17260,10 +17660,10 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
         var d = dayStart(off);
         days.appendChild(h("div.chip", {
           focusable: true,
-          cls: off === current4 ? "active" : "",
+          cls: off === current5 ? "active" : "",
           text: label(off) + " " + ("0" + d.getDate()).slice(-2) + "/" + ("0" + (d.getMonth() + 1)).slice(-2),
           onSelect: function onSelect() {
-            current4 = off;
+            current5 = off;
             renderDays();
             focus(days.children[off + 1]);
             load4();
@@ -17273,13 +17673,13 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
       for (var o = -1; o <= 6; o++) {
         _loop8();
       }
-      days.__last = days.children[current4 + 1];
+      days.__last = days.children[current5 + 1];
     }
     function load4() {
       var my = ++token;
       clear(grid);
       grid.appendChild(spinnerLine(t("Buscando lançamentos...")));
-      FETCH[mode](current4).then(function (list2) {
+      FETCH[mode](current5).then(function (list2) {
         if (my !== token) return;
         clear(grid);
         if (list2 === null) {
@@ -17410,7 +17810,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
         focusable: true,
         "data-autofocus": ""
       });
-      var save = function save() {
+      var save2 = function save2() {
         var name = String(input.value || "").trim();
         if (!name) {
           err.textContent = t("Digite um nome para o perfil.");
@@ -17423,12 +17823,12 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
         refreshProfileChips();
         next2();
       };
-      input.__submit = save;
+      input.__submit = save2;
       card2.appendChild(input);
       card2.appendChild(err);
       card2.appendChild(h("div.actions", {
         "data-group": ""
-      }, [btn(t("Continuar"), true, save)]));
+      }, [btn(t("Continuar"), true, save2)]));
     }
     function stepAccount() {
       card2.appendChild(h("h1", {
@@ -17605,9 +18005,10 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
       refreshUser().catch(function () {});
       getLibrary().catch(function () {});
     }
-    Promise.all([check(), load().catch(function () {
+    check();
+    load().catch(function () {
       return null;
-    })]).then(function () {
+    }).then(function () {
       var bootEl = document.getElementById("boot");
       if (bootEl) bootEl.parentNode.removeChild(bootEl);
       goTab("home");

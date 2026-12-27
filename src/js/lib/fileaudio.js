@@ -74,6 +74,11 @@ export function needsRestart() {
   return isTizen() && !relay.missing() && !relay.hasOrder();
 }
 
+// Nobody answers for the helper, or only a copy too old to read films: a restart of the TV brings it.
+export function unreachable() {
+  return relay.missing() || !relay.hasStream();
+}
+
 // The helper can put a track first.
 export function canOrder() {
   return relay.hasOrder();

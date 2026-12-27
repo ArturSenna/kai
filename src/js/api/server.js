@@ -8,6 +8,7 @@ import * as relay from '../lib/relay.js';
 import { answers, firstHost, neighbours } from '../lib/hostscan.js';
 
 let status = { ok: false, checkedAt: 0, url: '' };
+let checking = Promise.resolve(); // the last check: settled once it has its answer
 
 export function baseUrl() {
   let u = (store.settings().serverUrl || '').trim();
@@ -24,7 +25,7 @@ export function check(urlOverride) {
     return Promise.resolve(status);
   }
   // Through the TV's helper when there is one (lib/relay.js): the server doesn't answer this page.
-  return relay
+  const mine = relay
     .ready()
     .then(() => getJSON(relay.through(u + 'settings', 4000), { timeout: 4000, quiet: true }))
     .then((r) => {
@@ -35,6 +36,8 @@ export function check(urlOverride) {
       status = { ok: false, checkedAt: Date.now(), url: u };
       return status;
     });
+  checking = mine;
+  return mine;
 }
 
 export function isAvailable() {
@@ -144,9 +147,12 @@ export function corsProxyUrl(url) {
 // Tenta direto; se a rede/CORS falhar e houver servidor no PC, tenta pelo proxy.
 export function getJSONViaProxy(url, opts) {
   return getJSON(url, Object.assign({ quiet: true }, opts)).catch((e) => {
-    const p = corsProxyUrl(url);
-    if (!p || (e.status && e.status !== 0)) throw e;
-    return getJSON(p, Object.assign({ quiet: true }, opts));
+    if (e.status && e.status !== 0) throw e;
+    return checking.then(() => {
+      const p = corsProxyUrl(url);
+      if (!p) throw e;
+      return getJSON(p, Object.assign({ quiet: true }, opts));
+    });
   });
 }
 

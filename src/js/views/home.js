@@ -17,6 +17,7 @@ import { CatalogView, canPage } from './catalog.js';
 import { t, epLabel } from '../lib/i18n.js';
 
 const ROTATE_MS = 8000;
+const BOARD_MS = 3 * 3600000; // the catalogues on screen are at most this old when a film starts
 
 export function HomeView() {
   const el = h('div.view');
@@ -34,6 +35,7 @@ export function HomeView() {
   el.appendChild(scroller);
 
   let loadedBoard = false;
+  let boardAt = 0;
 
   // Progress saved on other devices (phone, PC, Fire TV): refetch the account library when the
   // home screen comes back, at most once a minute, and redraw the row if anything changed.
@@ -76,6 +78,10 @@ export function HomeView() {
   }
 
   function renderNew() {
+    nav.keepPlace(neRow, drawNew);
+  }
+
+  function drawNew() {
     clear(neRow);
     if (!newList.length) {
       neRow.style.display = 'none';
@@ -89,6 +95,7 @@ export function HomeView() {
         { name: e.name, poster: e.poster },
         {
           wide: true,
+          key: e.videoId,
           image: e.thumbnail || e.background || e.poster,
           title: e.name + ' · ' + epLabel(e.season, e.episode),
           onSelect: () => openDetails('series', e.seriesId, { videoId: e.videoId, autoStreams: true }),
@@ -142,6 +149,10 @@ export function HomeView() {
   }
 
   function renderContinue() {
+    nav.keepPlace(cwRow, drawContinue);
+  }
+
+  function drawContinue() {
     clear(cwRow);
     const items = stremio.continueWatching().slice(0, 20);
     if (!items.length) {
@@ -177,6 +188,15 @@ export function HomeView() {
   let pending = [];
   let active = 0;
 
+  // A catalogue whose add-on didn't answer is asked again each time the home screen comes back.
+  function retryFailed() {
+    pending.forEach((p) => {
+      if (p.state !== 'failed') return;
+      p.state = 'idle';
+      p.row.style.display = '';
+    });
+  }
+
   function loadNearby() {
     if (el.offsetParent === null) return;
     const limit = window.innerHeight * 2.2;
@@ -190,8 +210,8 @@ export function HomeView() {
       if (p.row.getBoundingClientRect().top > limit) break;
       p.state = 'loading';
       active++;
-      p.load().then(() => {
-        p.state = 'done';
+      p.load().then((ok) => {
+        p.state = ok ? 'done' : 'failed';
         active--;
         loadNearby();
       });
@@ -200,6 +220,7 @@ export function HomeView() {
 
   function renderBoard() {
     loadedBoard = true;
+    boardAt = Date.now();
     pending = [];
     clear(rows);
     rows.appendChild(spinnerLine(t('Carregando catálogos...')));
@@ -229,15 +250,22 @@ export function HomeView() {
       loadNew(false);
       publishBrowse();
       if (!loadedBoard) renderBoard();
+      else {
+        retryFailed();
+        loadNearby();
+      }
       heroUi.resume();
       loadVisibleImages(el);
     },
     onHide: () => heroUi.pause(),
     onScroll: () => loadNearby(),
-    // Chamado quando um vídeo começa: solta as fileiras (o catálogo volta do cache ao retornar).
+    // Chamado quando um vídeo começa. The rows' pictures were let go when this screen was hidden
+    // (router.js), and that is where the memory is; the rows themselves stay, so that the viewer comes
+    // back to the title they left from. Only after hours are they fetched afresh.
     freeMemory: () => {
       newEpisodes.stop();
       newLoadedAt = 0; // check again once the video is closed
+      if (Date.now() - boardAt < BOARD_MS) return;
       pending = [];
       clear(rows);
       loadedBoard = false;
@@ -279,7 +307,7 @@ function buildRow(entry, parent) {
         track.classList.remove('pending');
         if (!metas.length) {
           if (row.parentNode) parent.removeChild(row);
-          return;
+          return true;
         }
         metas.slice(0, ROW_LIMIT).forEach((m) => {
           track.appendChild(
@@ -299,9 +327,11 @@ function buildRow(entry, parent) {
           );
         }
         loadVisibleImages(row);
+        return true;
       })
       .catch(() => {
-        if (row.parentNode) parent.removeChild(row);
+        row.style.display = 'none';
+        return false;
       });
   return { row: row, load: load };
 }

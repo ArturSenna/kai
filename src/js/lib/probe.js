@@ -1,11 +1,22 @@
 // What this TV's web engine exposes, to decide how embedded audio/subtitle tracks can be reached
 // (Settings → Playback diagnostics, and the remote log). Read-only: it changes nothing in playback.
 import { log } from './log.js';
+import * as store from './store.js';
 import * as asscanvas from './asscanvas.js';
 
 // Rows are { label, sub } so they fit a menu line on the TV (long lines are cut off there).
 let lastMedia = null; // rows about the last video played
-let lastStream = null; // rows about how its stream held up (stalls, reconnects), kept by the player
+// How the streams of the last videos held up (stalls, reconnects), kept by the player and on the TV:
+// newest first, [{ at, title, size, rows }]. So a bad evening can still be looked at the next day.
+const KEEP = 4;
+const SAVE_MS = 60000;
+let streams = null;
+let savedAt = 0;
+let current = null; // the video being played, among them
+
+function kept() {
+  return streams || (streams = store.getShared('lastStreams', []) || []);
+}
 
 function yn(x) {
   return x ? 'yes' : 'no';
@@ -78,12 +89,49 @@ export function media(videoEl) {
   );
 }
 
-// The player's record of the last video's stream: how often it ran out of data and what was done.
-export function stream(rows) {
-  lastStream = rows;
+// The player's record of a video's stream, while it plays: how often it ran out of data and what was
+// done. about: { title, size (bytes, 0 unknown) }.
+export function stream(rows, about) {
+  const list = kept();
+  if (!current || current.title !== about.title || current.size !== about.size) {
+    current = { title: about.title, size: about.size };
+    list.unshift(current);
+    list.length = Math.min(list.length, KEEP);
+    savedAt = 0;
+  }
+  current.at = Date.now();
+  current.rows = rows;
+  if (Date.now() - savedAt >= SAVE_MS) save();
 }
 
-// Rows for the Settings screen; media and stream are null until a video has played in this session.
+// The video was closed.
+export function streamOver() {
+  if (current) save();
+  current = null;
+}
+
+function save() {
+  savedAt = Date.now();
+  store.setShared('lastStreams', kept());
+}
+
+function about(s) {
+  const d = new Date(s.at);
+  const two = (n) => ('0' + n).slice(-2);
+  return s.title + (s.size ? ' · ' + (s.size / 1073741824).toFixed(1) + ' GB' : '') + ' · ' + d.getFullYear() + '-' + two(d.getMonth() + 1) + '-' + two(d.getDate()) + ' ' + two(d.getHours()) + ':' + two(d.getMinutes());
+}
+
+// The last video in full; of those before it, what tells a good stream from a bad one.
+function streamRows() {
+  const list = kept();
+  if (!list.length) return null;
+  const line = (s, start) => ((s.rows || []).filter((r) => r.label.indexOf(start) === 0)[0] || { label: '' }).label;
+  const earlier = list.slice(1).map((s) => ({ label: about(s), sub: ['Stalls:', 'Read ahead:', 'Ran out of film:'].map((x) => line(s, x)).filter(Boolean).join(' · ') }));
+  return [{ label: about(list[0]) }].concat(list[0].rows || [], earlier.length ? [{ label: 'Before that:' }].concat(earlier) : []);
+}
+
+// Rows for the Settings screen; media is null until a video has played in this session, stream until one has
+// played on this TV.
 export function report() {
-  return loadWebapis().then(() => ({ environment: environment(), media: lastMedia, stream: lastStream }));
+  return loadWebapis().then(() => ({ environment: environment(), media: lastMedia, stream: streamRows() }));
 }

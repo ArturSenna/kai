@@ -15,6 +15,11 @@
 // into a fixed amount of memory. A connection that is silent or too slow is given up and its
 // piece goes on from the same byte on a new one; the player only sees one steady stream from this TV.
 //
+// Hosts far away cap every connection at much the same speed, whatever is drawn (one TCP window per
+// round trip). There a new connection is no better than the last, so slow ones are only replaced when
+// others from this host do clearly better; what helps is more of them at once: as many as their
+// measured speed calls for, while the film isn't getting ahead.
+//
 // Pieces are large on purpose: TorBox locks an address out for an hour above ~300 requests a minute
 // (ether#1610), and Real-Debrid takes ~1.2 s to start each one (ether#1178).
 //
@@ -38,11 +43,14 @@ var LIMITS = {
   maxWindow: 48 * MB, // close to a minute of a 6 GB film
   memoryShare: 0.25, // of the memory the TV has free...
   reserve: 96 * MB, // ...after what Node.js itself lets pile up in used network buffers (measured: up to ~100 MB)
+  firstPiece: 2 * MB, // small to begin with, so that several connections work on what is needed next
   minPiece: 4 * MB,
   maxPiece: 16 * MB,
   lanes: 3, // connections at once while filling up
-  mostLanes: 4, // ...and when a late piece is shared out
-  provenAfter: 2 * MB, // one connection until the player has taken this much: it may only be looking at the header
+  topLanes: 8, // ...on a host that gives each one too little
+  moreEveryMs: 2000, // more are added at most this often
+  plenty: 1.5, // enough of them to bring this many times what the film needs
+  provenAfter: MB, // one connection until the player has taken this much: it may only be looking at the header
   requestsPerMinute: 200, // below the ~300 of TorBox; with the smallest pieces still ~130 Mbit/s
   noAnswerMs: 8000, // a connection without a first byte
   lookupMs: 15000, // ...when the link is being looked up as well
@@ -117,6 +125,7 @@ function newStats() {
 function Feed(file, start) {
   this.file = file;
   this.from = start;
+  this.start = start;
   this.pos = start;
   this.flushed = start; // sent and gone from here: only then a block may be used again
   this.end = file.size - 1;
@@ -130,6 +139,7 @@ function Feed(file, start) {
   this.ended = false;
   this.waitingSince = 0;
   this.idleSince = Date.now();
+  this.moreAt = 0; // when a connection was last added
   if (file.head && start < file.head.length) {
     var s = { from: start, to: file.head.length, at: start, call: null, retryAt: 0, tries: 0, swaps: 0 };
     this.spans.push(s);
@@ -213,8 +223,25 @@ function otherAddress(file) {
   } else if (file.lastFinal) file.final = file.lastFinal;
 }
 
+// How many connections at once: what this film turned out to need, but no more than the host took
+// before it said "too many".
 function lanes(file, now) {
-  return now < (file.oneLaneUntil || 0) ? 1 : LIMITS.lanes;
+  var most = file.lanes || LIMITS.lanes;
+  return now < (file.capUntil || 0) ? Math.min(file.cap, most) : most;
+}
+
+// The speed connections to this film's host usually have (bytes a second): of the last ones and of
+// those running long enough to tell. 0 while too few were seen.
+function usual(feed, now) {
+  var seen = (feed.file.speeds || []).concat(settled(feed, now));
+  if (seen.length < 3) return 0;
+  return seen.sort(function (a, b) { return a - b; })[Math.floor(seen.length / 2)];
+}
+
+function settled(feed, now) {
+  return feed.spans.filter(function (s) {
+    return s.call && s.rate && now - s.firstAt >= LIMITS.judgeMs / 2;
+  }).map(function (s) { return s.rate; });
 }
 
 function running(feed) {
@@ -290,6 +317,7 @@ function noteSpeed(file, span) {
   var speed = Math.round((bytes / ms) * 1000);
   if (!file.stats.slowest || speed < file.stats.slowest) file.stats.slowest = speed;
   if (speed > file.stats.fastest) file.stats.fastest = speed;
+  file.speeds = (file.speeds || []).concat(speed).slice(-9);
 }
 
 function done(feed, span) {
@@ -307,7 +335,9 @@ function failed(feed, span, why, status, retryAfter) {
   file.stats.last = why;
   if (status === 429 || status === 503 || status === 509 || status === 204) {
     file.calmUntil = now + Math.min(60, retryAfter || 10) * 1000;
-    file.oneLaneUntil = now + LIMITS.calmMs;
+    // "Too many": those it still serves are what it allows.
+    file.cap = Math.max(1, running(feed));
+    file.capUntil = now + LIMITS.calmMs;
   } else if (status || span.tries >= 2) otherAddress(file);
   span.retryAt = Math.max(now + Math.min(8000, 250 * Math.pow(2, span.tries - 1)), file.calmUntil || 0);
 }
@@ -333,6 +363,7 @@ function need(file) {
 function judge(feed, now) {
   var file = feed.file;
   var count = running(feed);
+  var typical = usual(feed, now);
   feed.spans.slice().forEach(function (s) {
     if (!s.call) return;
     if (!s.firstAt) {
@@ -350,9 +381,10 @@ function judge(feed, now) {
     // Late: the piece would not be whole in half the time the player takes to reach its end.
     var left = s.to - s.at;
     if (left / s.rate <= (s.to - feed.pos) / need(file) / 2) return;
-    if (s.rate < need(file) / count && s.swaps < LIMITS.swapsPerPiece) return swap(feed, s, 'too slow'); // not even its share: draw again
-    // It does its share, but one is not enough here: another connection takes the second half.
-    if (count < LIMITS.mostLanes && lanes(file, now) > 1 && left >= LIMITS.minPiece && mayAsk(file, now)) {
+    // Not even its share, and this host has done better: draw again.
+    if (s.rate < need(file) / count && s.rate < (typical ? typical / 2 : Infinity) && s.swaps < LIMITS.swapsPerPiece) return swap(feed, s, 'too slow');
+    // As fast as they get here, but one is not enough: another connection takes the second half.
+    if (count <= lanes(file, now) && lanes(file, now) > 1 && left >= LIMITS.minPiece && mayAsk(file, now)) {
       var half = s.at + Math.floor(left / 2);
       var other = { from: half, to: s.to, at: half, call: null, retryAt: 0, tries: 0, swaps: 0 };
       s.to = half;
@@ -362,6 +394,23 @@ function judge(feed, now) {
       ask(feed, other);
     }
   });
+}
+
+// All the connections there may be are running, and still the film doesn't get ahead: as many as it
+// takes at the speed they turn out to have here.
+function more(feed, now) {
+  var file = feed.file;
+  var most = file.lanes || LIMITS.lanes;
+  if (most >= LIMITS.topLanes || now < (file.capUntil || 0) || feed.sent < LIMITS.provenAfter) return;
+  if (now - feed.moreAt < LIMITS.moreEveryMs || running(feed) < most) return;
+  if (ready(feed) >= windowBytes() / 2) return;
+  var rates = settled(feed, now);
+  if (rates.length < 2) return;
+  var each = rates.reduce(function (a, b) { return a + b; }, 0) / rates.length;
+  var wanted = Math.ceil((need(file) * LIMITS.plenty) / each);
+  if (wanted <= most) return;
+  file.lanes = Math.min(wanted, LIMITS.topLanes);
+  feed.moreAt = now;
 }
 
 // Starts what can be started: pieces that lost their connection first, then new ones while a whole
@@ -382,11 +431,12 @@ function plan(feed) {
   }
   var active = feeds.filter(function (f) { return f.res; }).length || 1;
   var room = Math.max(LIMITS.minPiece, Math.floor(windowBytes() / active));
-  var piece = Math.max(LIMITS.minPiece, Math.min(LIMITS.maxPiece, Math.floor(room / 3)));
+  // Small enough for every connection to have one in the window.
+  var piece = Math.max(LIMITS.minPiece, Math.min(LIMITS.maxPiece, Math.floor(room / Math.max(3, most))));
   while (count < most && mayAsk(file, now)) {
     var last = feed.spans.length ? Math.max(feed.spans[feed.spans.length - 1].to, feed.pos) : feed.pos;
     if (last >= file.size) return;
-    var to = Math.min(last + piece, file.size);
+    var to = Math.min(last + Math.min(piece, Math.max(LIMITS.firstPiece, Math.floor((last - feed.start) / 2))), file.size);
     if (file.size - to < LIMITS.block) to = file.size; // no crumbs at the end
     if (last > feed.pos && to - feed.pos > room) return;
     var next = { from: last, to: to, at: last, call: null, retryAt: 0, tries: 0, swaps: 0 };
@@ -457,6 +507,7 @@ function tick() {
     // The player has settled here: what an earlier place held is given back.
     if (feed.sent >= LIMITS.provenAfter) feeds.filter(function (f) { return !f.res; }).forEach(drop);
     judge(feed, now);
+    more(feed, now);
     plan(feed);
     if (feed.waitingSince && now - feed.waitingSince > LIMITS.giveUpMs) {
       var res = feed.res;
@@ -595,6 +646,7 @@ function status(file, seconds) {
     free: freeMemory(),
     need: Math.round(need(file)),
     connections: feed ? running(feed) : 0,
+    lanes: lanes(file, Date.now()),
     asked: s.asked, // by the player: how often, and how much it was given
     taken: s.taken,
     waiting: !!(feed && feed.waitingSince && Date.now() - feed.waitingSince > 500),

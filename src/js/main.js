@@ -97,7 +97,9 @@ function start() {
     stremio.getLibrary().catch(() => {});
   }
 
-  Promise.all([server.check(), addons.load().catch(() => null)]).then(() => {
+  // Not waited for: with the PC off it takes 4 seconds to say so, and the home screen doesn't need it.
+  server.check();
+  addons.load().catch(() => null).then(() => {
     const bootEl = document.getElementById('boot');
     if (bootEl) bootEl.parentNode.removeChild(bootEl);
     router.goTab('home');

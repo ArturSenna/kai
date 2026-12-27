@@ -10,14 +10,16 @@ test('a host that goes silent, or drops the connection, mid-piece', opts, async 
   assert.ok(r.longest < 400, 'longest wait ' + r.longest + ' ms');
 });
 
-test('a host that says "too many": one connection at a time, after the wait it asks for', opts, async (t) => {
+test('a host that says "too many": no more than it was serving then, after the wait it asks for', opts, async (t) => {
   const s = await setup(t, (c) => (c.n === 2 ? { status: 429, headers: { 'Retry-After': '1' } } : { rate: 4000 * KB }));
   const r = await s.play(0, {});
   assert.ok(r.body.equals(FILM));
   const refused = s.log[2];
   const after = s.log.filter((c) => c.at > refused.at + 5);
   assert.ok(after[0].at - refused.at >= 950, 'waited ' + (after[0].at - refused.at));
-  for (let i = 1; i < after.length; i++) assert.ok(after[i].at >= after[i - 1].closed - 60, 'one at a time');
+  const at = (time) => s.log.filter((c) => c !== refused && c.at <= time && (c.closed || Infinity) - 60 > time).length;
+  const served = Math.max(1, at(refused.at));
+  for (const c of after) assert.ok(at(c.at) <= served, `${at(c.at)} at once, it took ${served}`);
 });
 
 test('a host that is gone for good: a broken stream, not a short film', opts, async (t) => {

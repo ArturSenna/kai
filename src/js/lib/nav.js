@@ -179,6 +179,28 @@ export function current() {
   return layer ? layer.current : null;
 }
 
+// Runs `render`, which rebuilds what is inside `root`, and puts the focus back where it was: on the item
+// with the same data-key, else on the one now in its place. A redraw used to lose the viewer's place.
+export function keepPlace(root, render) {
+  const layer = top();
+  const cur = layer && layer.current;
+  if (!cur || !root.contains(cur)) return render();
+  const key = cur.getAttribute('data-key');
+  const at = $$('[data-focus]', root).indexOf(cur);
+  const scroller = root.closest('[data-scroll-y]');
+  const y = scroller ? scroller.scrollTop : 0;
+  const track = cur.closest('[data-scroll-x]');
+  const x = track ? track.scrollLeft : 0;
+  render();
+  if (scroller) scroller.scrollTop = y;
+  const items = candidates(root);
+  const el = (key && items.filter((n) => n.getAttribute('data-key') === key)[0]) || items[Math.min(at, items.length - 1)];
+  if (!el) return focusFirst(layer.root);
+  const now = el.closest('[data-scroll-x]');
+  if (now) now.scrollLeft = x;
+  focus(el);
+}
+
 export function focusFirst(root) {
   const layer = top();
   if (!layer) return;

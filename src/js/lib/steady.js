@@ -6,10 +6,15 @@
 //   - it has the next part of the film and the player isn't taking it: the player is stuck, and
 //     opening the video again gets it going (what is held in memory is still there);
 //   - it has nothing either: the host is too slow on every connection. Opening again would change
-//     nothing; the helper is already trying new ones.
+//     nothing; the helper is already trying new ones, and the plain link would be just one more. Only
+//     when the helper gets nothing at all is the plain link tried, and only for a while (REST_MS).
 // No DOM and no clock (runs under `npm test`).
 
 const ENOUGH_S = 2; // seconds of film in the helper's hands that a playing TV would have taken
+const TRICKLE_S = 5; // less film than this between two bad spells: the helper gets next to nothing
+const COMFORT_S = 20; // with this much film in hand (or COMFORT_SHARE of what it may hold)...
+const COMFORT_SHARE = 0.6; // ...others may use the line too
+export const REST_MS = 5 * 60 * 1000; // how long the plain link is used before reading ahead again
 
 // A link worth reading ahead: a plain file on the internet. Not a playlist (HLS, DASH), whose parts are
 // addressed from its own address.
@@ -22,19 +27,35 @@ export function starved(state) {
   return !state || !state.active || state.ahead < state.need * ENOUGH_S;
 }
 
+// Why a film the helper gives didn't start: 'tv' (the player turned it down, or never came for it),
+// 'host' (the helper is waiting for the file host itself), '' unknown. state: as above.
+export function fault(state) {
+  if (!state) return '';
+  if (!state.asked) return 'tv';
+  return state.waiting || state.errors > 0 ? 'host' : 'tv';
+}
+
+// Enough film in hand for the PC to read the same file from the same host (for subtitles).
+export function comfortable(state) {
+  return !!state && !!state.active && (state.ahead >= state.need * COMFORT_S || state.ahead >= state.window * COMFORT_SHARE);
+}
+
 export function Judge() {
   let withData = 0;
   let without = 0;
-  let waits = 0;
+  let had = -1; // what had come in at the last bad spell (bytes)
   return {
     // what: the answer of lib/streamwatch.js to a stall. Returns what to do about it: the same, or
-    // 'leave' when reading ahead isn't working out for this film: back to the plain link.
+    // 'leave' when next to nothing comes in through the helper: the plain link, for a while.
     stall: (what, state) => {
       const dry = starved(state);
       if (dry) without++;
       else withData++;
       if (what !== 'reconnect' || !dry) return what;
-      return ++waits > 1 ? 'leave' : 'stall';
+      const bytes = state ? state.bytes : 0;
+      const stuck = had >= 0 && bytes - had < (state ? state.need * TRICKLE_S : 1);
+      had = stuck ? -1 : bytes;
+      return stuck ? 'leave' : 'stall';
     },
     summary: () => ({ withData: withData, without: without }),
   };

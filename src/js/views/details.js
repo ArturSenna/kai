@@ -22,6 +22,9 @@ import { unplayableAudio } from '../lib/trackselect.js';
 import * as lang from '../lib/lang.js';
 import * as sourcesubs from '../lib/sourcesubs.js';
 import * as filememory from '../lib/filememory.js';
+import * as episodes from '../lib/episodes.js';
+import * as sourcesize from '../lib/sourcesize.js';
+import { fileBytes } from '../lib/streamrenew.js';
 import { langShort, percent, signed } from '../lib/sublabels.js';
 import { openSyncTest } from './synctest.js';
 
@@ -30,14 +33,7 @@ export function openDetails(type, id, opts) {
 }
 
 export function sortedVideos(meta) {
-  return (meta.videos || [])
-    .filter((v) => v && v.id)
-    .slice()
-    .sort((a, b) => {
-      const sa = a.season === 0 ? 9999 : a.season || 0;
-      const sb = b.season === 0 ? 9999 : b.season || 0;
-      return sa - sb || (a.episode || 0) - (b.episode || 0);
-    });
+  return episodes.sorted(meta.videos);
 }
 
 // Smart Choice waits at most this long for slower add-ons, and keeps this many runners-up
@@ -48,6 +44,7 @@ const SMART_FALLBACKS = 4;
 // and how long the focus rests on another one before it is looked up too.
 const AUTO_PROBES = 6;
 const PROBE_DWELL_MS = 700;
+const SERVER_FRESH_MS = 30000;
 
 function DetailsView(type, id, opts) {
   const el = h('div.view');
@@ -80,13 +77,8 @@ function DetailsView(type, id, opts) {
   }
 
   function nextUpVideo() {
-    const vids = sortedVideos(meta);
     const li = stremio.libraryItem(meta.id);
-    if (li && li.state && li.state.video_id) {
-      const i = vids.findIndex((v) => v.id === li.state.video_id);
-      if (i >= 0) return vids[i];
-    }
-    return vids.filter((v) => v.season !== 0)[0] || vids[0];
+    return episodes.toWatch(sortedVideos(meta), li && li.state, watched.isWatched, Date.now());
   }
 
   function renderInfo() {
@@ -332,7 +324,12 @@ function DetailsView(type, id, opts) {
     return mins || (isSeries() ? 45 : 110);
   }
 
-  // Estimativa da taxa do arquivo (tamanho ÷ duração): avisa o que pesa no Wi-Fi da TV (~34 Mbps medidos).
+  // Heavier than Settings → Player → Largest file allows (lib/sourcesize.js).
+  function tooHeavy(s) {
+    return sourcesize.tooHeavy(fileBytes(s), runtimeMinutes(), store.settings().sourceLimit);
+  }
+
+  // Estimativa da taxa do arquivo (tamanho ÷ duração): avisa o que pesa para a TV.
   function streamBadges(s) {
     const text = (s.name || '') + ' ' + (s.title || s.description || '');
     const out = [];
@@ -344,12 +341,8 @@ function DetailsView(type, id, opts) {
     // marked like the other formats to avoid and Smart Choice leaves it for last.
     const mute = isTizen() ? unplayableAudio(text) : '';
     if (mute) out.push({ t: mute, warn: true });
-    const m = text.match(/(\d+(?:[.,]\d+)?)\s*(GB|MB)\b/i);
-    if (m) {
-      const mb = parseFloat(m[1].replace(',', '.')) * (m[2].toUpperCase() === 'GB' ? 1024 : 1);
-      const mbps = Math.round((mb * 8) / (runtimeMinutes() * 60));
-      if (mbps > 0) out.push({ t: '~' + mbps + ' Mbps', warn: mbps > 30 });
-    }
+    const mbps = Math.round(sourcesize.mbps(fileBytes(s), runtimeMinutes()));
+    if (mbps > 0) out.push({ t: '~' + mbps + ' Mbps', warn: tooHeavy(s) });
     return out;
   }
 
@@ -439,7 +432,7 @@ function DetailsView(type, id, opts) {
     const items = list.querySelectorAll('.stream');
     let n = 0;
     for (let i = 0; i < items.length && n < AUTO_PROBES; i++) {
-      if (items[i].classList.contains('disabled') || !sourcesubs.canProbe(items[i].__stream)) continue;
+      if (items[i].classList.contains('disabled') || items[i].__folded || !sourcesubs.canProbe(items[i].__stream)) continue;
       n++;
       wantProbe(items[i], i);
     }
@@ -509,7 +502,7 @@ function DetailsView(type, id, opts) {
     const groups = srcs.map((a) => {
       const el = h('div.stream-group');
       list.appendChild(el);
-      return { addon: a, el: el, count: 0, done: false };
+      return { addon: a, el: el, count: 0, done: false, folded: [], more: null };
     });
     const loadingLine = spinnerLine(t('Buscando fontes nos addons...'));
     list.appendChild(loadingLine);
@@ -535,9 +528,9 @@ function DetailsView(type, id, opts) {
     stopSmartNow = stopSmart;
 
     // Candidates in list order (add-on priority, then each add-on's own order), with the ones
-    // that play best on the TV first: direct links before torrents, then Dolby Vision, REMUX and
-    // very high bitrates (the badges marked as warnings) last, and 4K/HDR after 1080p (over Wi-Fi
-    // the 2017 TVs break up on them).
+    // that play best on the TV first: those over the size limit last (the lightest of them first),
+    // direct links before torrents, then Dolby Vision and REMUX (the badges marked as warnings)
+    // last, and 4K/HDR after 1080p (over Wi-Fi the 2017 TVs break up on them).
     function smartCandidates() {
       const out = [];
       groups.forEach((g, gi) => {
@@ -548,11 +541,12 @@ function DetailsView(type, id, opts) {
           const badges = streamBadges(s);
           const warn = badges.some((b) => b.warn);
           const heavy = badges.some((b) => b.t === '4K' || b.t === 'HDR');
-          out.push({ s: s, key: [needs ? 1 : 0, warn ? 1 : 0, heavy ? 1 : 0, gi, si] });
+          const over = tooHeavy(s) ? fileBytes(s) : 0;
+          out.push({ s: s, key: [over, needs ? 1 : 0, warn ? 1 : 0, heavy ? 1 : 0, gi, si] });
         });
       });
       out.sort((x, y) => {
-        for (let i = 0; i < 5; i++) if (x.key[i] !== y.key[i]) return x.key[i] - y.key[i];
+        for (let i = 0; i < 6; i++) if (x.key[i] !== y.key[i]) return x.key[i] - y.key[i];
         return 0;
       });
       return out.map((c) => c.s);
@@ -593,6 +587,34 @@ function DetailsView(type, id, opts) {
       filterBtn.textContent = (g ? g.addon.manifest.name : t('Todos')) + ' ▾';
     }
 
+    // An add-on's sources over the size limit wait behind one line at the end of its group.
+    function foldHeavy(g) {
+      if (!g.folded.length) return;
+      g.folded.forEach((row) => (row.__folded = true));
+      g.more = h('div.stream-more', {
+        focusable: true,
+        text: t(g.folded.length > 1 ? '{n} fontes acima do tamanho máximo ({gb} GB para 2 horas)' : '{n} fonte acima do tamanho máximo ({gb} GB para 2 horas)', { n: g.folded.length, gb: sourcesize.limitGB(store.settings().sourceLimit) }) + ' ▾',
+        onSelect: () => {
+          const first = g.folded[0];
+          unfold(g);
+          nav.focus(first);
+        },
+      });
+      g.el.appendChild(g.more);
+    }
+
+    function unfold(g) {
+      if (!g.more) return;
+      g.el.removeChild(g.more);
+      g.more = null;
+      g.folded.forEach((row) => {
+        row.__folded = false;
+        g.el.appendChild(row);
+      });
+      g.folded = [];
+      loadVisibleImages(list);
+    }
+
     function firstVisibleItem() {
       const items = list.querySelectorAll('.stream');
       for (let i = 0; i < items.length; i++) if (items[i].offsetParent !== null && !items[i].classList.contains('disabled')) return items[i];
@@ -625,7 +647,9 @@ function DetailsView(type, id, opts) {
     }
 
     status();
-    (serverOk ? Promise.resolve() : server.check().then((r) => (serverOk = r.ok)))
+    // A PC found switched off a moment ago isn't waited for again (it takes 4 s to say so each time).
+    const justAsked = Date.now() - server.lastStatus().checkedAt < SERVER_FRESH_MS;
+    (serverOk || justAsked ? Promise.resolve() : server.check().then((r) => (serverOk = r.ok)))
       .then(() => {
         status();
         return addons.fetchStreams(meta.type, video.id, (addon, streams) => {
@@ -638,8 +662,11 @@ function DetailsView(type, id, opts) {
             g.streams = streams;
             streams.forEach((s) => {
               all.push(s);
-              g.el.appendChild(streamItem(s, video, serverOk, all));
+              const item = streamItem(s, video, serverOk, all);
+              if (tooHeavy(s)) g.folded.push(item);
+              else g.el.appendChild(item);
             });
+            foldHeavy(g);
           }
           // Mantém o foco na primeira fonte (a de maior prioridade) enquanto o usuário não mexer.
           if (focusFirst && (!autoFocused || nav.current() === autoFocused)) {
@@ -652,6 +679,7 @@ function DetailsView(type, id, opts) {
           if (pendingCount <= 0) {
             if (loadingLine.parentNode) list.removeChild(loadingLine);
             if (!all.length) list.appendChild(h('div.loading-line', { text: t('Nenhuma fonte encontrada.') }));
+            else if (!list.querySelector('.stream:not(.disabled)')) groups.forEach(unfold); // nothing else to pick
           }
           status();
           decideSmart(false);
@@ -703,6 +731,9 @@ function DetailsView(type, id, opts) {
 
   // pick: the subtitle chosen in the sync test (views/synctest.js), or none.
   function play(video, stream, all, fallbacks, pick) {
+    // The film comes first: the PC opens no other source of the list while one is starting or playing.
+    clearTimeout(probeTimer);
+    if (probeQueue) probeQueue.hold(true);
     const li = stremio.libraryItem(meta.id);
     const resumeMs = li && li.state && li.state.video_id === video.id ? li.state.timeOffset : 0;
     const start = (ms) =>
@@ -714,7 +745,8 @@ function DetailsView(type, id, opts) {
           { label: t('Continuar de {time}', { time: fmtTime(resumeMs / 1000) }), value: resumeMs, checked: true },
           { label: t('Começar do início'), value: 0 },
         ],
-        { center: true, onPick: (v) => start(v) }
+        // Backed out of: the list is on screen again (after a pick, the player has covered it).
+        { center: true, onPick: (v) => start(v), onClose: () => setTimeout(() => probeQueue && !el.classList.contains('hidden') && probeQueue.hold(false), 0) }
       );
     } else start(0);
   }
@@ -774,7 +806,12 @@ function DetailsView(type, id, opts) {
       testSource(cur);
       return true;
     },
+    onHide: () => {
+      clearTimeout(probeTimer);
+      if (probeQueue) probeQueue.hold(true);
+    },
     onShow: () => {
+      if (probeQueue) probeQueue.hold(false);
       if (meta && watchBtn) updateButtons();
       loadVisibleImages(panel, 300);
       // Back from the player: what its sync test found shows on the source.

@@ -12,8 +12,8 @@ export const KB = 1024;
 export const SIZE = 6 * 1024 * KB + 123;
 // Small and quick: 64 KB blocks, a 1.5 MB window, pieces of up to 512 KB, waits of tenths of a second.
 Object.assign(readahead.LIMITS, {
-  block: 64 * KB, behind: 128 * KB, minWindow: 1536 * KB, maxWindow: 1536 * KB, minPiece: 128 * KB, maxPiece: 512 * KB,
-  provenAfter: 128 * KB, requestsPerMinute: 1000, noAnswerMs: 400, lookupMs: 600, silentMs: 300, judgeMs: 250, measureMs: 100,
+  block: 64 * KB, behind: 128 * KB, minWindow: 1536 * KB, maxWindow: 1536 * KB, firstPiece: 512 * KB, minPiece: 128 * KB, maxPiece: 512 * KB,
+  provenAfter: 128 * KB, moreEveryMs: 100, requestsPerMinute: 1000, noAnswerMs: 400, lookupMs: 600, silentMs: 300, judgeMs: 250, measureMs: 100,
   idleMs: 400, stopMs: 100, giveUpMs: 1500, tickMs: 20, defaultSeconds: 12,
 });
 filetracks.minStream = 1;

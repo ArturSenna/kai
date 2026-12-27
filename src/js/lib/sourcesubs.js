@@ -71,16 +71,17 @@ export function expand(c) {
 // Work done a few at a time, most wanted first.
 // o.run(item) -> Promise; o.onDone(key, item, result, error); o.limit: how many at once (2)
 // add(key, item, rank): queued once per key; a lower rank goes first, and adding again with a
-// lower rank moves it up. Nothing new starts after stop().
+// lower rank moves it up. Nothing new starts while on hold (hold(true)), or after stop().
 export function Queue(o) {
   const limit = o.limit || 2;
   const waiting = {}; // key -> { item, rank }
   const seen = {}; // key -> true once queued
   let running = 0;
   let stopped = false;
+  let held = false;
 
   function pump() {
-    while (!stopped && running < limit) {
+    while (!stopped && !held && running < limit) {
       let next = null;
       Object.keys(waiting).forEach((k) => {
         if (!next || waiting[k].rank < waiting[next].rank) next = k;
@@ -119,6 +120,10 @@ export function Queue(o) {
     },
     has: (key) => !!seen[key],
     busy: () => running > 0 || Object.keys(waiting).length > 0,
+    hold: (on) => {
+      held = on;
+      pump();
+    },
     stop: () => {
       stopped = true;
     },
