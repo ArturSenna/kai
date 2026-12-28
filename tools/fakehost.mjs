@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import os from 'node:os';
+import { EventEmitter } from 'node:events';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
@@ -14,6 +15,7 @@ export const SIZE = 6 * 1024 * KB + 123;
 Object.assign(readahead.LIMITS, {
   block: 64 * KB, behind: 128 * KB, minWindow: 1536 * KB, maxWindow: 1536 * KB, firstPiece: 512 * KB, minPiece: 128 * KB, maxPiece: 512 * KB,
   provenAfter: 128 * KB, moreEveryMs: 100, requestsPerMinute: 1000, noAnswerMs: 400, lookupMs: 600, silentMs: 300, judgeMs: 250, measureMs: 100,
+  leastWindow: 1536 * KB, low: 1024 * KB, urgentSeconds: 0.5, urgentPiece: 64 * KB, rejoin: 2048 * KB, lookMs: 300, looking: 512 * KB,
   idleMs: 400, stopMs: 100, giveUpMs: 1500, tickMs: 20, defaultSeconds: 12,
 });
 filetracks.minStream = 1;
@@ -26,6 +28,35 @@ FILM.write('not a film header', 0);
 export const lan = Object.values(os.networkInterfaces()).flat().find((a) => a && a.family === 'IPv4' && !a.internal);
 export const opts = { skip: !lan && 'no network address' };
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// A player without a socket, so that what it was given is exactly what it asked for: takes `most` bytes from
+// `from` on, then stands still. hangUp() is what closing the connection does.
+export function reader(film, from) {
+  const res = new EventEmitter();
+  const parts = [];
+  let budget = 0;
+  let got = 0;
+  res.writeHead = res.end = () => {};
+  res.write = (d, enc, cb) => {
+    parts.push(Buffer.from(d));
+    got += d.length;
+    setImmediate(cb);
+    return got < budget;
+  };
+  readahead.serve(film, { method: 'GET', headers: { range: `bytes=${from}-` }, socket: { setTimeout() {} } }, res, null);
+  return {
+    body: () => Buffer.concat(parts),
+    hangUp: () => res.emit('close'),
+    take: async (most) => {
+      budget = most;
+      while (got < most) {
+        const had = got;
+        res.emit('drain');
+        if (got === had) await sleep(5);
+      }
+    },
+  };
+}
 
 // A file host. behave({ n, from, to, path }) says what connection number n does:
 // { status, headers, rate (bytes/s, 0: as fast as it goes), silentAfter, cutAfter, never, refuse }.
@@ -96,5 +127,5 @@ export async function setup(t, behave) {
       req.on('error', reject);
       req.end();
     });
-  return { log, play, file, connections: () => open, status: (secs) => filetracks.streamStatus(file.id, secs) };
+  return { log, play, file, url, connections: () => open, status: (secs) => filetracks.streamStatus(file.id, secs) };
 }

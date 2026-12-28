@@ -206,6 +206,7 @@ body.oled .details-shade { background: linear-gradient(to right, #000 25%, rgba(
 .p-buttons .btn.focused { background: #7b5bf5; }
 .p-center { position: absolute; left: 50%; top: 50%; margin: -40px 0 0 -40px; }
 .p-msg { position: absolute; left: 0; right: 0; top: 46%; text-align: center; font-size: 30px; font-weight: 600; text-shadow: 0 2px 6px #000; }
+.p-msg.under { top: 57%; } /* below the spinner */
 .p-msg small { display: block; font-size: 22px; color: rgba(255,255,255,0.7); margin-top: 10px; }
 .p-skip { position: absolute; right: 96px; bottom: 96px; display: none; z-index: 5; }
 .p-skip.show { display: block; }

@@ -2,7 +2,7 @@
 // film for the TV's player, so that a bad connection to the file host is replaced before the
 // picture stops.
 //
-// The TV's player reads a film through one connection for hours, holding about 10 seconds of it.
+// The TV's player reads a film through one connection for hours, holding 10 to 15 seconds of it.
 // File hosts don't take that well, by other projects' measurements (December 2026):
 //   - Real-Debrid gives each connection a speed of its own, 70 KB/s to 9 MB/s on the same file
 //     minutes apart, while several at once add up (NuvioMedia/NuvioDesktop#1398). A new connection
@@ -23,8 +23,15 @@
 // Pieces are large on purpose: TorBox locks an address out for an hour above ~300 requests a minute
 // (ether#1610), and Real-Debrid takes ~1.2 s to start each one (ether#1178).
 //
+// A piece that lags holds up everything after it, however much of that is in: when the player is about
+// to need it, the connections that have nothing left to do share out the rest of it.
+//
+// A video that is opened again starts with the file's header and its index, then goes back to a place
+// 40 to 60 MB before the end of what it had read (its own reserve is gone). What was read ahead here is
+// kept through all that, and only the stretch before it is fetched again.
+//
 // Memory: blocks of 1 MB, taken once and used again and again, so a long film leaves no garbage.
-// How many depends on what the TV has free. Nothing is written to storage, and the answers say
+// How many depends on what the TV has free, all along the film. Nothing is written to storage, and the answers say
 // "no-store": the TV's browser would otherwise save the whole film in its disk cache as it plays.
 //
 // Runs on the TV's old Node.js, so plain ES5.
@@ -40,16 +47,18 @@ var LIMITS = {
   block: MB,
   behind: 8 * MB, // kept after it was sent: a player that reconnects asks again for what was still in the TV's socket buffers
   minWindow: 16 * MB, // read ahead of the player, all streams together
-  maxWindow: 48 * MB, // close to a minute of a 6 GB film
-  memoryShare: 0.25, // of the memory the TV has free...
+  leastWindow: 32 * MB, // ...unless the TV is really short of memory: with 16 MB a film of 20 Mbit/s stops now and then on a good host, with 32 MB it doesn't (simulated)
+  maxWindow: 96 * MB, // 40 seconds of such a film
+  memoryShare: 0.5, // of the memory the TV has free...
   reserve: 96 * MB, // ...after what Node.js itself lets pile up in used network buffers (measured: up to ~100 MB)
+  low: 64 * MB, // the TV has less than this left: the far end of what was read is given back at once
   firstPiece: 2 * MB, // small to begin with, so that several connections work on what is needed next
   minPiece: 4 * MB,
   maxPiece: 16 * MB,
   lanes: 3, // connections at once while filling up
   topLanes: 8, // ...on a host that gives each one too little
   moreEveryMs: 2000, // more are added at most this often
-  plenty: 1.5, // enough of them to bring this many times what the film needs
+  plenty: 2, // enough of them to bring this many times what the film needs
   provenAfter: MB, // one connection until the player has taken this much: it may only be looking at the header
   requestsPerMinute: 200, // below the ~300 of TorBox; with the smallest pieces still ~130 Mbit/s
   noAnswerMs: 8000, // a connection without a first byte
@@ -58,6 +67,12 @@ var LIMITS = {
   judgeMs: 4000, // how long a connection runs before its speed is judged
   measureMs: 1000,
   swapsPerPiece: 3,
+  urgentSeconds: 5, // less film than this in hand: the piece being waited for can't take its time
+  urgentShare: 0.35, // ...nor may a connection of its own: this share of the usual waits
+  urgentPiece: MB, // ...and it is shared out down to this size
+  rejoin: 96 * MB, // a reopened player comes back this far before what is held, at most (Chrome: 63 MB, its own buffer and the sockets on the way to it)
+  lookMs: 8000, // it may look at the header and the index for this long first...
+  looking: 16 * MB, // ...with no more than this read ahead there
   idleMs: 20000, // what was read is kept this long after the player hangs up (it may be reopening)
   stopMs: 3000, // ...and the connections this long
   giveUpMs: 60000, // the player got nothing for this long: it is told the stream broke
@@ -91,7 +106,8 @@ function freeMemory() {
 
 // How far to read ahead, with `free` bytes left on the TV and `ours` already in blocks.
 function windowFor(free, ours) {
-  return Math.max(LIMITS.minWindow, Math.min(LIMITS.maxWindow, Math.floor((free + ours - LIMITS.reserve) * LIMITS.memoryShare)));
+  var least = free + ours >= LIMITS.leastWindow + LIMITS.behind + LIMITS.low ? LIMITS.leastWindow : LIMITS.minWindow;
+  return Math.max(least, Math.min(LIMITS.maxWindow, Math.floor((free + ours - LIMITS.reserve) * LIMITS.memoryShare)));
 }
 
 function windowBytes() {
@@ -109,6 +125,24 @@ function giveBlock(b) {
   if ((taken + pool.length) * LIMITS.block < windowBytes() + LIMITS.behind) pool.push(b);
 }
 
+// The TV is running out of memory: the far end of what was read goes, all but the least there has to be.
+function shed(feed) {
+  if (freeMemory() >= LIMITS.low) return;
+  var last = feed.spans[feed.spans.length - 1];
+  while (last && last.from >= feed.pos + LIMITS.minWindow) {
+    stopCall(last);
+    feed.spans.pop();
+    last = feed.spans[feed.spans.length - 1];
+  }
+  var end = last ? Math.max(last.to, feed.pos) : feed.pos;
+  Object.keys(feed.blocks).forEach(function (n) {
+    if (Number(n) * LIMITS.block < end) return;
+    giveBlock(feed.blocks[n]);
+    delete feed.blocks[n];
+  });
+  pool = [];
+}
+
 // ---------- One stream ----------
 // A feed is what the player reads from one place in the file on:
 //   from ......... pos ............. (window)
@@ -119,7 +153,7 @@ var timer = null;
 var openUrl = null; // open(url, headers, cb) of filetracks.cjs: follows links, returns { abort }
 
 function newStats() {
-  return { asked: 0, taken: 0, requests: 0, bytes: 0, swaps: 0, splits: 0, errors: 0, links: 0, dry: 0, dryMs: 0, slowest: 0, fastest: 0, last: '' };
+  return { asked: 0, taken: 0, requests: 0, bytes: 0, swaps: 0, splits: 0, errors: 0, links: 0, dry: 0, dryMs: 0, short: 0, kept: 0, leastFree: 0, leastWindow: 0, slowest: 0, fastest: 0, last: '' };
 }
 
 function Feed(file, start) {
@@ -140,11 +174,18 @@ function Feed(file, start) {
   this.waitingSince = 0;
   this.idleSince = Date.now();
   this.moreAt = 0; // when a connection was last added
+  this.since = 0; // when this player connection began
+  this.second = null; // what this second brought, for the record
+  this.proven = false; // the player reads the film from here, it isn't only looking at the header
   if (file.head && start < file.head.length) {
-    var s = { from: start, to: file.head.length, at: start, call: null, retryAt: 0, tries: 0, swaps: 0 };
+    var s = piece(start, file.head.length);
     this.spans.push(s);
     fill(this, s, file.head.slice(start));
   }
+}
+
+function piece(from, to) {
+  return { from: from, to: to, at: from, call: null, retryAt: 0, tries: 0, swaps: 0 };
 }
 
 function fill(feed, span, data) {
@@ -205,6 +246,7 @@ function drop(feed) {
     pool = []; // the film is over: the TV gets its memory back
     clearInterval(timer);
     timer = null;
+    tickedAt = 0;
   }
 }
 
@@ -359,34 +401,76 @@ function need(file) {
   return file.size / (file.seconds > 0 ? file.seconds : LIMITS.defaultSeconds);
 }
 
+// The piece the player gets to next, when it will get there soon.
+function urgent(feed) {
+  if (!settledIn(feed) || ready(feed) >= need(feed.file) * LIMITS.urgentSeconds) return null;
+  for (var i = 0; i < feed.spans.length; i++) {
+    var s = feed.spans[i];
+    if (s.at < s.to && s.to > feed.pos) return s;
+  }
+  return null;
+}
+
+// The player reads the film here (and not only the header).
+function settledIn(feed) {
+  return feed.proven || feed.sent >= LIMITS.provenAfter;
+}
+
+// The piece being waited for takes too long: its connection keeps what it can bring while others start,
+// and those that are free share the rest. false: that can't be done.
+function shareOut(feed, s, now) {
+  var file = feed.file;
+  var most = now < (file.capUntil || 0) ? file.cap : LIMITS.topLanes;
+  var left = s.to - s.at;
+  var free = Math.min(3, most - running(feed), Math.floor(left / LIMITS.urgentPiece));
+  if (free < 1 || !mayAsk(file, now)) return false;
+  if (left / s.rate < 1.5) return true; // it is as good as in
+  var at = s.at + Math.floor(Math.min(left / (free + 1), s.rate));
+  var end = s.to;
+  var size = Math.ceil((end - at) / free);
+  var place = feed.spans.indexOf(s) + 1;
+  s.to = at;
+  for (var i = 0; i < free; i++) {
+    var other = piece(at, Math.min(at + size, end));
+    feed.spans.splice(place + i, 0, other);
+    at = other.to;
+    file.stats.splits++;
+    if (mayAsk(file, now)) ask(feed, other);
+  }
+  return true;
+}
+
 // Is each connection bringing its piece in time?
 function judge(feed, now) {
   var file = feed.file;
   var count = running(feed);
   var typical = usual(feed, now);
+  var first = urgent(feed);
   feed.spans.slice().forEach(function (s) {
     if (!s.call) return;
+    var waits = s === first ? LIMITS.urgentShare : 1;
     if (!s.firstAt) {
-      if (now - s.askedAt > (file.lookup === s ? LIMITS.lookupMs : LIMITS.noAnswerMs)) swap(feed, s, 'no answer', true);
+      if (now - s.askedAt > (file.lookup === s ? LIMITS.lookupMs : LIMITS.noAnswerMs) * waits) swap(feed, s, 'no answer', true);
       return;
     }
-    if (now - s.gotAt > LIMITS.silentMs) return swap(feed, s, 'went silent', true);
+    if (now - s.gotAt > LIMITS.silentMs * waits) return swap(feed, s, 'went silent', true);
     if (now - s.markAt >= LIMITS.measureMs) {
       var speed = ((s.at - s.markBytes) / (now - s.markAt)) * 1000;
       s.rate = s.rate ? s.rate * 0.5 + speed * 0.5 : speed;
       s.markAt = now;
       s.markBytes = s.at;
     }
-    if (now - s.firstAt < LIMITS.judgeMs || !s.rate) return;
+    if (now - s.firstAt < LIMITS.judgeMs * waits || !s.rate) return;
     // Late: the piece would not be whole in half the time the player takes to reach its end.
     var left = s.to - s.at;
     if (left / s.rate <= (s.to - feed.pos) / need(file) / 2) return;
+    if (s === first && shareOut(feed, s, now)) return;
     // Not even its share, and this host has done better: draw again.
     if (s.rate < need(file) / count && s.rate < (typical ? typical / 2 : Infinity) && s.swaps < LIMITS.swapsPerPiece) return swap(feed, s, 'too slow');
     // As fast as they get here, but one is not enough: another connection takes the second half.
     if (count <= lanes(file, now) && lanes(file, now) > 1 && left >= LIMITS.minPiece && mayAsk(file, now)) {
       var half = s.at + Math.floor(left / 2);
-      var other = { from: half, to: s.to, at: half, call: null, retryAt: 0, tries: 0, swaps: 0 };
+      var other = piece(half, s.to);
       s.to = half;
       feed.spans.splice(feed.spans.indexOf(s) + 1, 0, other);
       file.stats.splits++;
@@ -401,7 +485,7 @@ function judge(feed, now) {
 function more(feed, now) {
   var file = feed.file;
   var most = file.lanes || LIMITS.lanes;
-  if (most >= LIMITS.topLanes || now < (file.capUntil || 0) || feed.sent < LIMITS.provenAfter) return;
+  if (most >= LIMITS.topLanes || now < (file.capUntil || 0) || !settledIn(feed)) return;
   if (now - feed.moreAt < LIMITS.moreEveryMs || running(feed) < most) return;
   if (ready(feed) >= windowBytes() / 2) return;
   var rates = settled(feed, now);
@@ -419,7 +503,7 @@ function plan(feed) {
   if (!feed.res) return;
   var file = feed.file;
   var now = Date.now();
-  var most = feed.sent >= LIMITS.provenAfter ? lanes(file, now) : 1;
+  var most = settledIn(feed) ? lanes(file, now) : 1;
   var count = running(feed);
   for (var i = 0; i < feed.spans.length; i++) {
     var s = feed.spans[i];
@@ -431,15 +515,18 @@ function plan(feed) {
   }
   var active = feeds.filter(function (f) { return f.res; }).length || 1;
   var room = Math.max(LIMITS.minPiece, Math.floor(windowBytes() / active));
+  // The player may still go back to where it was: there isn't memory for two.
+  if (feeds.some(function (f) { return !f.res; })) room = Math.min(room, LIMITS.looking);
   // Small enough for every connection to have one in the window.
-  var piece = Math.max(LIMITS.minPiece, Math.min(LIMITS.maxPiece, Math.floor(room / Math.max(3, most))));
+  var least = room < LIMITS.minPiece * 6 ? LIMITS.minPiece / 2 : LIMITS.minPiece;
+  var size = Math.max(least, Math.min(LIMITS.maxPiece, Math.floor(room / Math.max(3, most))));
   while (count < most && mayAsk(file, now)) {
     var last = feed.spans.length ? Math.max(feed.spans[feed.spans.length - 1].to, feed.pos) : feed.pos;
     if (last >= file.size) return;
-    var to = Math.min(last + Math.min(piece, Math.max(LIMITS.firstPiece, Math.floor((last - feed.start) / 2))), file.size);
+    var to = Math.min(last + Math.min(size, Math.max(LIMITS.firstPiece, Math.floor((last - feed.start) / 2))), file.size);
     if (file.size - to < LIMITS.block) to = file.size; // no crumbs at the end
     if (last > feed.pos && to - feed.pos > room) return;
-    var next = { from: last, to: to, at: last, call: null, retryAt: 0, tries: 0, swaps: 0 };
+    var next = piece(last, to);
     feed.spans.push(next);
     ask(feed, next);
     if (!next.call) return;
@@ -496,8 +583,40 @@ function noteDry(feed, now) {
   feed.file.stats.dryMs += ms;
 }
 
+// The last minute, second by second, so that a stop can be explained afterwards:
+// [in hand (MB), came in (KB), given to the player (KB), quarters of the second it had to wait,
+//  connections, free on the TV (MB), quarters of the second the player took nothing more (it was full),
+//  how late this process was (ms): the TV's processor was busy].
+var TRACE = 60;
+var lateBy = 0; // the last tick, against when it was due
+var tickedAt = 0;
+
+function note(feed, now) {
+  var file = feed.file;
+  var s = file.stats;
+  var sec = feed.second;
+  if (!sec) sec = feed.second = { at: now, bytes: s.bytes, taken: s.taken, waits: 0, full: 0, late: 0 };
+  if (feed.waitingSince) sec.waits++;
+  if (feed.blocked) sec.full++;
+  sec.late = Math.max(sec.late, lateBy);
+  if (now - sec.at < 1000) return;
+  var free = Math.round(freeMemory() / MB);
+  var room = Math.round(windowBytes() / MB);
+  if (settledIn(feed)) {
+    s.leastFree = s.leastFree ? Math.min(s.leastFree, free) : free;
+    s.leastWindow = s.leastWindow ? Math.min(s.leastWindow, room) : room;
+  }
+  var given = s.taken - sec.taken;
+  file.trace = (file.trace || []).concat([[Math.round(ready(feed) / MB), Math.round((s.bytes - sec.bytes) / 1024), Math.round(given / 1024), sec.waits, running(feed), free, sec.full, sec.late]]).slice(-TRACE);
+  // Waiting most of the time, and given less than the film needs: it lives on its own reserve.
+  if (settledIn(feed) && now - feed.since > 5000 && sec.waits >= 2 && given < need(file)) s.short++;
+  feed.second = null;
+}
+
 function tick() {
   var now = Date.now();
+  lateBy = tickedAt ? Math.max(0, now - tickedAt - LIMITS.tickMs) : 0;
+  tickedAt = now;
   feeds.slice().forEach(function (feed) {
     if (!feed.res) {
       if (now - feed.idleSince > LIMITS.stopMs) feed.spans.forEach(stopCall);
@@ -505,7 +624,9 @@ function tick() {
       return;
     }
     // The player has settled here: what an earlier place held is given back.
-    if (feed.sent >= LIMITS.provenAfter) feeds.filter(function (f) { return !f.res; }).forEach(drop);
+    if (feed.sent >= LIMITS.provenAfter && now - feed.since > LIMITS.lookMs) feeds.filter(function (f) { return !f.res; }).forEach(drop);
+    note(feed, now);
+    shed(feed);
     judge(feed, now);
     more(feed, now);
     plan(feed);
@@ -536,8 +657,28 @@ function covers(feed, start) {
   return start >= feed.from && start < last;
 }
 
-// Moves a feed nobody reads to `start`, a place it covers.
+// Or does it hold what comes soon after `start`? A reopened player comes back to the picture it showed,
+// and what it had read past that is gone with it.
+function follows(feed, start) {
+  return feed.proven && start < feed.from && feed.from - start <= LIMITS.rejoin;
+}
+
+// The stretch from `start` to what a feed holds is fetched again.
+function prepend(feed, start) {
+  feed.spans = feed.spans.filter(function (s) { return s.to > feed.from; });
+  if (feed.spans.length) {
+    if (feed.spans[0].from < feed.from) feed.spans[0].from = feed.from;
+    feed.from = feed.spans[0].from;
+  }
+  var gap = [];
+  for (var at = start; at < feed.from; at = gap[gap.length - 1].to) gap.push(piece(at, Math.min(at + (gap.length ? LIMITS.minPiece : LIMITS.firstPiece), feed.from)));
+  feed.spans = gap.concat(feed.spans);
+  feed.from = start;
+}
+
+// Moves a feed nobody reads to `start`, a place it covers, or that it follows.
 function rewind(feed, start) {
+  if (start < feed.from) prepend(feed, start);
   feed.spans = feed.spans.filter(function (s) {
     if (s.to > start || s.at >= s.to) return true;
     stopCall(s); // a hole behind the new place
@@ -586,6 +727,7 @@ function serve(file, req, res, change) {
     feed.flushed = feed.pos;
     feed.waitingSince = 0;
     feed.idleSince = Date.now();
+    feed.proven = settledIn(feed);
   };
   res.on('finish', leave);
   res.on('close', leave);
@@ -593,19 +735,26 @@ function serve(file, req, res, change) {
 
   var begin = function () {
     if (gone) return;
-    var idle = feeds.filter(function (f) { return !f.res; });
-    feed = idle.filter(function (f) { return f.file === file && covers(f, from); })[0] || null;
-    // One stream that nobody reads is kept, in case the player comes back to it.
-    idle.filter(function (f) { return f !== feed; }).forEach(function (f, i, list) {
-      if (i < list.length - 1 || feed) drop(f);
+    // Streams that nobody reads, the one that holds most first.
+    var idle = feeds.filter(function (f) { return !f.res; }).sort(function (a, b) { return ready(b) - ready(a); });
+    var here = idle.filter(function (f) { return f.file === file; });
+    feed = here.filter(function (f) { return covers(f, from); })[0] || here.filter(function (f) { return follows(f, from); })[0] || null;
+    // The one that holds most is kept, in case the player comes back to it: a reopened one first looks
+    // at the header and the index.
+    idle.forEach(function (f, i) {
+      if (f === feed) return;
+      if (i > 0 || f.file !== file) drop(f);
       else f.spans.forEach(stopCall);
     });
-    if (feed) rewind(feed, from);
-    else {
+    if (feed) {
+      if (from !== feed.pos && ready(feed) > LIMITS.minPiece) file.stats.kept++;
+      rewind(feed, from);
+    } else {
       feed = new Feed(file, from);
       feeds.push(feed);
     }
     feed.res = res;
+    feed.since = Date.now();
     feed.end = to;
     feed.sent = 0;
     feed.blocked = false;
@@ -641,6 +790,7 @@ function status(file, seconds) {
   return {
     active: !!feed,
     ahead: feed ? ready(feed) : 0,
+    given: feed ? feed.sent : 0, // to the player, on the connection it has now
     window: windowBytes(),
     memory: (taken + pool.length) * LIMITS.block,
     free: freeMemory(),
@@ -658,6 +808,11 @@ function status(file, seconds) {
     links: s.links,
     dry: s.dry,
     dryMs: s.dryMs,
+    short: s.short, // seconds the player got less than the film needs
+    kept: s.kept, // how often a reopened player found what was read ahead still there
+    leastFree: s.leastFree, // MB, over the film so far
+    leastWindow: s.leastWindow,
+    trace: file.trace || [],
     slowest: s.slowest,
     fastest: s.fastest,
     last: s.last

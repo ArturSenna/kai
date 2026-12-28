@@ -86,6 +86,11 @@ export function Watch() {
       settledAt = now;
       recent = [];
     },
+    // The reopening it asked for turned out not to be needed.
+    spared: () => {
+      reconnects--;
+      sum.reconnects = reconnects;
+    },
     // Call a few times a second. pos: the playhead (s). active: the video should be moving
     // (started, not paused, not seeking, not over). Returns '', 'stall', 'reconnect' or 'slow'.
     tick: (now, pos, active, pcReading) => {

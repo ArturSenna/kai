@@ -159,6 +159,18 @@ test('stalling every few seconds: reopen, then say the source is slow, then a fe
   assert.equal(w.summary(p.now()).reconnects, MAX_RECONNECTS);
 });
 
+test('a reopening that was not needed is not counted', () => {
+  const w = Watch();
+  const p = Player(w);
+  w.disrupted(p.now());
+  p.play(60000);
+  for (let i = 0; i < 3; i++) p.stutter(20000, 2000);
+  assert.equal(p.seen[2], 'reconnect');
+  w.spared();
+  assert.equal(w.summary(p.now()).reconnects, 0);
+  assert.equal(w.summary(p.now()).stalls, 3);
+});
+
 test('the report of 2026-12-02: half a minute of film, a few seconds stuck, over and over: reopened', () => {
   const w = Watch();
   const p = Player(w);

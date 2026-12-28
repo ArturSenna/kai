@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { eligible, starved, fault, comfortable, Judge, rows } from '../src/js/lib/steady.js';
+import { eligible, starved, fault, comfortable, explain, enoughToStart, enoughInPlayer, Judge, rows } from '../src/js/lib/steady.js';
 
 const MB = 1048576;
 const state = (ahead) => ({ active: true, ahead, need: MB, window: 48 * MB, memory: 60 * MB, free: 300 * MB, requests: 9, swaps: 1, splits: 1, errors: 0, slowest: MB / 2, fastest: 12 * MB, dry: 0, dryMs: 0, last: 'too slow' });
@@ -18,11 +18,33 @@ test('starved: less than two seconds of film in the helper, or no answer from it
   assert.equal(starved(null), true);
 });
 
+// A second of the helper's record: in hand (MB), in and out (KB), quarters waited, connections, free (MB),
+// quarters the player was full, late (ms).
+const sec = (hand, waits, full, late) => [hand, 2400, 2400, waits, 3, 200, full, late || 0];
+const after = (st, trace) => Object.assign(st, { trace });
+
+test('starved a moment ago: the late piece came, and with it all that had waited behind it', () => {
+  assert.equal(starved(after(state(30 * MB), [sec(20, 0, 3), sec(0, 4, 0), sec(0, 3, 0), sec(30, 0, 2)])), true);
+  assert.equal(starved(after(state(30 * MB), [sec(0, 4, 0), sec(0, 4, 0), ...Array(8).fill(sec(30, 0, 4))])), false); // long over
+  assert.equal(starved(after(state(30 * MB), [sec(30, 1, 3), sec(30, 0, 4)])), false);
+});
+
+test('what a stop was: the film too slow, the player itself, or a busy TV', () => {
+  const dryRun = explain(after(state(0), [sec(32, 0, 4), sec(12, 0, 2), sec(0, 4, 0), sec(0, 4, 0)]));
+  assert.equal(dryRun.why, 'the film came in too slowly');
+  assert.match(dryRun.sub, /^reserve 32 → 0 MB in 4 s, lowest 0 in 4 s · in 2\.3, out 2\.3 MB\/s · 3 connections · free 200 MB$/);
+  assert.equal(explain(after(state(40 * MB), Array(12).fill(sec(40, 0, 4)))).why, "the TV's player had film and stood still");
+  assert.equal(explain(after(state(40 * MB), Array(12).fill(sec(40, 0, 0, 1800)))).why, 'the TV was too busy to pass the film on');
+  assert.equal(explain(after(state(40 * MB), Array(12).fill(sec(40, 0, 0)))).why, 'cause unclear');
+  assert.equal(explain(state(MB)), null); // a helper from before the record
+  assert.equal(explain(null), null);
+});
+
 const dry = (bytes) => Object.assign(state(0), { bytes });
-test('a stall with film waiting is the player: reopen; without, reopening is no help', () => {
+test('a stall with film waiting is the player: give it a moment; without, reopening is no help', () => {
   const j = Judge();
   assert.equal(j.stall('stall', state(30 * MB)), 'stall');
-  assert.equal(j.stall('reconnect', state(30 * MB)), 'reconnect');
+  assert.equal(j.stall('reconnect', state(30 * MB)), 'wait');
   assert.equal(j.stall('reconnect', dry(100 * MB)), 'stall');
   assert.equal(j.stall('slow', dry(110 * MB)), 'slow');
   assert.deepEqual(j.summary(), { withData: 2, without: 2 });
@@ -47,11 +69,37 @@ test('a film that does not start: the TV or the file host', () => {
 });
 
 test('the PC may read along once enough is in hand', () => {
-  assert.equal(comfortable(state(21 * MB)), true);
-  assert.equal(comfortable(state(15 * MB)), false);
-  assert.equal(comfortable(Object.assign(state(30 * MB), { need: 6 * MB })), true); // a heavy film: most of what fits
+  assert.equal(comfortable(state(26 * MB)), true);
+  assert.equal(comfortable(state(16 * MB)), false);
+  assert.equal(comfortable(state(16 * MB), true), true); // it is reading already: until less is left
+  assert.equal(comfortable(state(14 * MB), true), false);
+  assert.equal(comfortable(Object.assign(state(34 * MB), { need: 6 * MB })), true); // a heavy film: most of what fits
   assert.equal(comfortable(Object.assign(state(30 * MB), { active: false })), false);
   assert.equal(comfortable(null), false);
+});
+
+test('the start waits for a few seconds of film: fewer when it comes in fast', () => {
+  const coming = (given, ahead, mbs, connections = 3) => Object.assign(state(ahead * MB), { given: given * MB, connections, trace: Array(4).fill([0, mbs * 1024, 0, 0, 3, 200, 0, 0]) });
+  assert.deepEqual(enoughToStart(coming(6, 3, 4), 3000), { ok: false, have: 9, want: 10 }); // what the player has taken counts too
+  assert.equal(enoughToStart(coming(8, 3, 4), 3000).ok, true);
+  assert.equal(enoughToStart(coming(8, 3, 2), 3000).ok, false); // twice as fast as it plays: 15 s
+  assert.equal(enoughToStart(coming(8, 8, 2), 3000).ok, true);
+  assert.equal(enoughToStart(coming(10, 10, 1), 5000).ok, false); // it only just keeps up: 25 s
+  assert.equal(enoughToStart(coming(1, 1, 1), 2000).want, 15); // too early to tell
+  assert.equal(enoughToStart(coming(2, 1, 1), 25000).ok, true); // not for ever
+  assert.equal(enoughToStart(coming(6, 0, 0, 0), 3000).ok, true); // no more fits
+  assert.equal(enoughToStart(coming(2, 3, 1), 1000, true).ok, true); // opened again half-way: 5 s will do
+  assert.equal(enoughToStart(null, 1000).ok, false);
+  assert.equal(enoughToStart(null, 5000).ok, true); // the helper doesn't answer: the TV goes on by itself
+});
+
+test('the start of a stream that is not read ahead', () => {
+  assert.equal(enoughInPlayer(4, 2000, 500).ok, false);
+  assert.equal(enoughInPlayer(11, 2000, 0).ok, true);
+  assert.equal(enoughInPlayer(4, 5000, 3000).ok, true); // the player takes no more
+  assert.equal(enoughInPlayer(4, 12000, 0).ok, true);
+  assert.equal(enoughInPlayer(null, 1000, 1000).ok, false);
+  assert.equal(enoughInPlayer(null, 3000, 3000).ok, true);
 });
 
 test('diagnostics rows', () => {

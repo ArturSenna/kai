@@ -5718,6 +5718,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
     "Sem limite": "No limit",
     "{n} fonte acima do tamanho máximo ({gb} GB para 2 horas)": "{n} source over the size limit ({gb} GB for 2 hours)",
     "{n} fontes acima do tamanho máximo ({gb} GB para 2 horas)": "{n} sources over the size limit ({gb} GB for 2 hours)",
+    "Carregando o vídeo: {n} de {m} s": "Loading the video: {n} of {m} s",
     "Vídeo adiantado: {n} s": "Read ahead: {n} s",
     "Vídeo adiantado: começando": "Read ahead: starting",
     "Leitura adiantada desligada": "Read ahead: off",
@@ -5804,6 +5805,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
     "Sem limite": "بلا حد",
     "{n} fonte acima do tamanho máximo ({gb} GB para 2 horas)": "مصدر واحد أكبر من الحد ({gb} غيغابايت لساعتين): {n}",
     "{n} fontes acima do tamanho máximo ({gb} GB para 2 horas)": "مصادر أكبر من الحد ({gb} غيغابايت لساعتين): {n}",
+    "Carregando o vídeo: {n} de {m} s": "تحميل الفيديو: {n} من {m} ث",
     "Vídeo adiantado: {n} s": "قراءة مسبقة: {n} ث",
     "Vídeo adiantado: começando": "القراءة المسبقة تبدأ",
     "Leitura adiantada desligada": "القراءة المسبقة متوقفة",
@@ -9908,14 +9910,16 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
         label: ""
       }).label;
     };
-    var earlier = list2.slice(1).map(function (s) {
-      return {
+    var earlier = list2.slice(1).reduce(function (out, s) {
+      return out.concat({
         label: about(s),
         sub: ["Stalls:", "Read ahead:", "Ran out of film:"].map(function (x) {
           return line(s, x);
         }).filter(Boolean).join(" · ")
-      };
-    });
+      }, (s.rows || []).filter(function (r) {
+        return r.label.indexOf("Stop at ") === 0;
+      }));
+    }, []);
     return [{
       label: about(list2[0])
     }].concat(list2[0].rows || [], earlier.length ? [{
@@ -10118,6 +10122,11 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
         end(now);
         settledAt = now;
         recent2 = [];
+      },
+      // The reopening it asked for turned out not to be needed.
+      spared: function spared() {
+        reconnects--;
+        sum.reconnects = reconnects;
       },
       // Call a few times a second. pos: the playhead (s). active: the video should be moving
       // (started, not paused, not seeking, not over). Returns '', 'stall', 'reconnect' or 'slow'.
@@ -11227,34 +11236,111 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
   // src/js/lib/steady.js
   var ENOUGH_S = 2;
   var TRICKLE_S = 5;
-  var COMFORT_S = 20;
-  var COMFORT_SHARE = 0.6;
+  var COMFORT_S = 25;
+  var COMFORT_SHARE = 0.7;
+  var KEEP_ON = 0.6;
+  var LATELY_S = 6;
+  var STUCK_MS = 4e3;
   var REST_MS = 5 * 60 * 1e3;
   function eligible(url3) {
     return /^https?:\/\//i.test(url3 || "") && !/\.(m3u8?|mpd)([?#]|$)/i.test(url3);
   }
   function starved(state4) {
-    return !state4 || !state4.active || state4.ahead < state4.need * ENOUGH_S;
+    if (!state4 || !state4.active || state4.ahead < state4.need * ENOUGH_S) return true;
+    return (state4.trace || []).slice(-LATELY_S).filter(function (s) {
+      return s[3] >= 2;
+    }).length >= 2;
   }
   function fault(state4) {
     if (!state4) return "";
     if (!state4.asked) return "tv";
     return state4.waiting || state4.errors > 0 ? "host" : "tv";
   }
-  function comfortable(state4) {
-    return !!state4 && !!state4.active && (state4.ahead >= state4.need * COMFORT_S || state4.ahead >= state4.window * COMFORT_SHARE);
+  var START = {
+    fast: 10,
+    usual: 15,
+    slow: 25,
+    mostMs: 25e3
+  };
+  var AGAIN = {
+    want: 5,
+    mostMs: 8e3
+  };
+  function enoughToStart(state4, waitedMs, again) {
+    var most = again ? AGAIN.mostMs : START.mostMs;
+    if (!state4 || !state4.active || !(state4.need > 0)) return {
+      ok: waitedMs >= Math.min(most, 5e3),
+      have: 0,
+      want: again ? AGAIN.want : START.usual
+    };
+    var have = ((state4.given || 0) + state4.ahead) / state4.need;
+    var lately = (state4.trace || []).slice(-3);
+    var times = lately.length ? lately.reduce(function (n, s) {
+      return n + s[1];
+    }, 0) / lately.length * 1024 / state4.need : 0;
+    var want = again ? AGAIN.want : times >= 3 ? START.fast : times >= 1.5 || waitedMs < 4e3 ? START.usual : START.slow;
+    var full = state4.connections === 0 && have >= AGAIN.want;
+    return {
+      ok: have >= want || full || waitedMs >= most,
+      have: have,
+      want: want
+    };
+  }
+  function enoughInPlayer(have, waitedMs, stillMs) {
+    var ok = have === null ? waitedMs >= 3e3 : have >= START.fast || stillMs >= 3e3 || waitedMs >= 12e3;
+    return {
+      ok: ok,
+      have: Math.max(0, have || 0),
+      want: START.fast
+    };
+  }
+  function comfortable(state4, already) {
+    if (!state4 || !state4.active) return false;
+    return state4.ahead >= Math.min(state4.need * COMFORT_S, state4.window * COMFORT_SHARE) * (already ? KEEP_ON : 1);
+  }
+  function explain(state4) {
+    var all3 = state4 && state4.trace || [];
+    if (!all3.length) return null;
+    var last3 = all3.slice(-10);
+    var sum = function sum(i) {
+      return last3.reduce(function (n, s) {
+        return n + s[i];
+      }, 0);
+    };
+    var most = function most(i) {
+      return last3.reduce(function (n, s) {
+        return Math.max(n, s[i] || 0);
+      }, 0);
+    };
+    var perSec = function perSec(i) {
+      return (sum(i) / last3.length / 1024).toFixed(1);
+    };
+    var quarters = last3.length * 4;
+    var why = "cause unclear";
+    if (starved(state4)) why = "the film came in too slowly";else if (most(7) >= 1e3) why = "the TV was too busy to pass the film on";else if (sum(6) >= quarters / 2) why = "the TV's player had film and stood still";
+    var now = last3[last3.length - 1];
+    var low = all3.reduce(function (n, s) {
+      return Math.min(n, s[0]);
+    }, now[0]);
+    return {
+      why: why,
+      sub: "reserve " + last3[0][0] + " → " + now[0] + " MB in " + last3.length + " s, lowest " + low + " in " + all3.length + " s · in " + perSec(1) + ", out " + perSec(2) + " MB/s · " + now[4] + " connections · free " + now[5] + " MB" + (most(7) >= 300 ? " · late " + most(7) + " ms" : "")
+    };
   }
   function Judge() {
     var withData = 0;
     var without = 0;
     var had = -1;
     return {
-      // what: the answer of lib/streamwatch.js to a stall. Returns what to do about it: the same, or
-      // 'leave' when next to nothing comes in through the helper: the plain link, for a while.
+      // what: the answer of lib/streamwatch.js to a stall. Returns what to do about it: the same,
+      // 'leave' when next to nothing comes in through the helper: the plain link, for a while, or
+      // 'wait': film is there for the player. Most such stops are over in two seconds, and opening the
+      // video again takes longer and empties the player: only if it still stands after STUCK_MS.
       stall: function stall(what, state4) {
         var dry = starved(state4);
         if (dry) without++;else withData++;
-        if (what !== "reconnect" || !dry) return what;
+        if (what === "reconnect" && !dry) return "wait";
+        if (what !== "reconnect") return what;
         var bytes = state4 ? state4.bytes : 0;
         var stuck = had >= 0 && bytes - had < (state4 ? state4.need * TRICKLE_S : 1);
         had = stuck ? -1 : bytes;
@@ -11279,12 +11365,13 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
     var seconds = state4.need > 0 ? Math.round(state4.ahead / state4.need) : 0;
     var out = [{
       label: "Read ahead: " + mb(state4.ahead) + " of " + mb(state4.window) + " MB · ~" + seconds + " s",
-      sub: "memory in use " + mb(state4.memory) + " MB · free on the TV " + mb(state4.free) + " MB"
+      sub: "memory in use " + mb(state4.memory) + " MB · free on the TV " + mb(state4.free) + " MB" + (state4.leastWindow ? " · lowest: room for " + state4.leastWindow + " MB, free " + state4.leastFree + " MB" : "")
     }, {
       label: "Connections: " + state4.requests + " so far · " + (state4.swaps + state4.splits) + " slow ones relieved · " + state4.errors + " failed",
       sub: (state4.fastest ? "slowest " + speed(state4.slowest) + " · fastest " + speed(state4.fastest) + " · the film needs " + speed(state4.need) : "the film needs " + speed(state4.need)) + (state4.last ? " · last: " + state4.last : "")
     }, {
-      label: "Ran out of film: " + state4.dry + " times" + (state4.dry ? " · " + Math.round(state4.dryMs / 1e3) + " s in all" : "")
+      label: "Ran out of film: " + state4.dry + " times" + (state4.dry ? " · " + Math.round(state4.dryMs / 1e3) + " s in all" : "") + (state4.short ? " · short of film for " + state4.short + " s" : ""),
+      sub: state4.kept ? "reserve kept when the video was opened again: " + state4.kept + " times" : ""
     }];
     if (stalls && stalls.withData + stalls.without) {
       out.push({
@@ -11816,6 +11903,9 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
         min: Infinity,
         max: 0
       };
+      stops = [];
+      endHold(false);
+      begun = null;
       toldSlow = false;
       segments = [];
       segmentsLoaded = false;
@@ -12062,7 +12152,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
         if (currentAudio !== null && currentAudio !== index) selectEmbeddedAudio(index);
         return;
       }
-      var paused = videoEl.paused && hasPlayed;
+      var paused = videoEl.paused && hasPlayed && !hold;
       var src = openTrack(index);
       reopenAt(whereNow(), {
         src: src,
@@ -12309,8 +12399,13 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
       loadSegments();
     });
     videoEl.addEventListener("playing", function () {
-      if (!hasPlayed) {
-        watch.disrupted(Date.now());
+      if (hold) {
+        if (videoEl.paused) return;
+        endHold(false);
+      }
+      var first = !hasPlayed;
+      if (first) {
+        watch.disrupted(Date.now() - (heldFor === openings ? SETTLE_MS - 2e3 : 0));
         playedAt = Date.now();
         if (throughHelper()) noteTrial(ownTrack !== null ? "track" : "all", true);
         refused.filter(function (r) {
@@ -12333,6 +12428,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
       }
       hasPlayed = true;
       refreshPreload();
+      if (first && holdStart()) return;
       showSpinner(false);
       message("");
       updatePlayBtn();
@@ -12340,15 +12436,18 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
     });
     videoEl.addEventListener("pause", function () {
       updatePlayBtn();
+      if (hold) return;
       showControls();
       saveProgress2();
     });
     videoEl.addEventListener("waiting", function () {
       showSpinner(true);
+      if (begun && moving() && Date.now() - begun.at < EARLY_MS) begun.stops++;
       if (moving()) onStall(watch.waiting(Date.now(), videoEl.currentTime, pcReading()));
     });
     videoEl.addEventListener("canplay", function () {
-      return showSpinner(false);
+      if (hold || !hasPlayed && videoEl.autoplay && holdStart()) return;
+      showSpinner(false);
     });
     videoEl.addEventListener("timeupdate", function () {
       var now = Date.now();
@@ -12608,6 +12707,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
     var autoResume = false;
     videoEl.addEventListener("seeked", function () {
       watch.disrupted(Date.now());
+      if (autoResume && hold) autoResume = false;
       if (autoResume) {
         autoResume = false;
         var p = videoEl.play();
@@ -12682,6 +12782,84 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
         reopenAt(pos);
       }
     }
+    var EARLY_MS = 3e4;
+    var hold = null;
+    var heldFor = 0;
+    var begun = null;
+    function holdStart() {
+      var again = !!begun;
+      var left = videoEl.duration - videoEl.currentTime;
+      if (hold || heldFor === openings || !isFinite(left) || left < 60 || again && !fed) return false;
+      heldFor = openings;
+      hold = {
+        opening: openings,
+        since: Date.now(),
+        again: again,
+        most: 0,
+        grownAt: Date.now(),
+        timer: setInterval(lookAtHold, 500)
+      };
+      videoEl.pause();
+      showSpinner(true);
+      lookAtHold();
+      return true;
+    }
+    function lookAtHold() {
+      var mine = hold;
+      if (!mine) return;
+      (fed ? askSteady() : Promise.resolve()).then(function () {
+        if (!alive || hold !== mine) return;
+        if (mine.opening !== openings) return endHold(false);
+        if (!videoEl.paused) {
+          endHold(false);
+          return showSpinner(false);
+        }
+        var now = Date.now();
+        var state4;
+        if (fed && steadyState && steadyState.given !== void 0) state4 = enoughToStart(steadyState, now - mine.since, mine.again);else {
+          var to = loadedTo(videoEl.currentTime);
+          var have = to === null ? null : to - videoEl.currentTime;
+          if (have > mine.most + 0.2) {
+            mine.most = have;
+            mine.grownAt = now;
+          }
+          state4 = enoughInPlayer(have, now - mine.since, now - mine.grownAt);
+        }
+        if (!state4.ok) return holdText(state4);
+        if (!begun) begun = {
+          stops: 0,
+          waited: now - mine.since,
+          have: state4.have
+        };
+        begun.at = now;
+        endHold(true);
+      });
+    }
+    function holdText(state4) {
+      msgEl.classList.add("under");
+      message(t("Carregando o vídeo: {n} de {m} s", {
+        n: Math.floor(Math.min(state4.have, state4.want)),
+        m: state4.want
+      }));
+    }
+    function endHold(play) {
+      if (!hold) return;
+      clearInterval(hold.timer);
+      if (!begun) begun = {
+        stops: 0,
+        waited: Date.now() - hold.since,
+        have: 0
+      };
+      begun.at = Date.now();
+      hold = null;
+      msgEl.classList.remove("under");
+      message("");
+      playedAt = Date.now();
+      watch.disrupted(Date.now() - SETTLE_MS + 2e3);
+      if (!play) return;
+      var p = videoEl.play();
+      if (p && p.catch) p.catch(function () {});
+    }
     var watch = Watch();
     var ahead = {
       n: 0,
@@ -12699,7 +12877,11 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
       }) || !!checker && checker.pcReading();
     }
     function pcHasRoom() {
-      return !fed || comfortable(steadyState);
+      return !fed || comfortable(steadyState, pcReading());
+    }
+    function runsOut(loader, now) {
+      var in_ = loader.covered(now);
+      return !in_ || in_.to - now < 20;
     }
     function onStall(what) {
       if (!what) return;
@@ -12708,8 +12890,29 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
       askSteady().then(function () {
         if (!alive || opening !== openings) return;
         var verdict2 = steadyJudge.stall(what, steadyState);
-        if (verdict2 === "leave") restHelper(videoEl.currentTime);else actOnStall(verdict2);
+        noteStop();
+        if (verdict2 === "leave") restHelper(videoEl.currentTime);else if (verdict2 === "wait") waitForPlayer();else actOnStall(verdict2);
       });
+    }
+    function waitForPlayer() {
+      var opening = openings;
+      var at = videoEl.currentTime;
+      actOnStall("stall");
+      setTimeout(function () {
+        if (!alive || opening !== openings) return;
+        if (moving() && Math.abs(videoEl.currentTime - at) < 0.3) actOnStall("reconnect");else {
+          watch.spared();
+          noteStream();
+        }
+      }, STUCK_MS);
+    }
+    var stops = [];
+    function noteStop() {
+      var e = explain(steadyState);
+      if (e) stops = stops.concat({
+        label: "Stop at " + fmtTime(videoEl.currentTime) + ": " + e.why,
+        sub: e.sub
+      }).slice(-5);
     }
     function askSteady() {
       var file = helperFile;
@@ -12824,12 +13027,15 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
         label: "Stalls: " + s.stalls + (s.stalls ? " · " + Math.round(s.stalledMs / 1e3) + " s in all" : ""),
         sub: s.stalls ? "first at " + fmtTime(s.firstAt) + " · last at " + fmtTime(s.lastAt) : ""
       }];
+      if (begun) rows2.push({
+        label: "Start: waited " + Math.round(begun.waited / 1e3) + " s for " + Math.round(begun.have) + " s of film · " + begun.stops + " stops in the first " + EARLY_MS / 1e3 + " s"
+      });
       if (s.stalls) rows2.push({
         label: "Reconnects: " + s.reconnects,
         sub: "PC reading the file at " + s.pcBusy + " of " + s.stalls + " stalls"
       });
       rows2.push({
-        label: "TV buffer ahead: " + (ahead.n ? Math.round(ahead.sum / ahead.n) + " s (" + Math.round(ahead.min) + "–" + Math.round(ahead.max) + ")" : "not reported")
+        label: "TV buffer ahead, by its own guess: " + (ahead.n ? Math.round(ahead.sum / ahead.n) + " s (" + Math.round(ahead.min) + "–" + Math.round(ahead.max) + ")" : "not reported")
       });
       if (!fed) rows2.push({
         label: "Read ahead: " + ({
@@ -12843,6 +13049,9 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
         sub: "file read by the helper: " + status4() + " · read ahead: " + describe2(get(KEY3, {}), "all")
       });
       if (steadyState && (fed || steadyState.requests)) rows(steadyState, steadyJudge.summary()).forEach(function (r) {
+        return rows2.push(r);
+      });
+      stops.forEach(function (r) {
         return rows2.push(r);
       });
       var every = renewEvery();
@@ -12882,6 +13091,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
     function reopenAt(pos, how) {
       var planned = !!(how && how.planned);
       var paused = !!(how && how.paused);
+      endHold(false);
       if (planned) watch.reopened(Date.now());else watch.disrupted(Date.now());
       tally.opened(planned);
       pausedSince = 0;
@@ -13184,7 +13394,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
     }
     function extractedSub(index, auto) {
       var loader = embLoader(index);
-      if (hasPlayed && watch.pcMayRead(Date.now(), true)) loader.want(videoEl.currentTime);
+      if (hasPlayed && !hold && watch.pcMayRead(Date.now(), true)) loader.want(videoEl.currentTime);
       if (auto && currentSub.kind !== "off" && !loader.covers(videoEl.currentTime)) {
         pendingEmbedded = {
           index: index
@@ -13433,7 +13643,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
         var d = videoEl.duration;
         checker.start(isFinite(d) && d > 900 ? Math.min(now, d - 780) : now);
       }
-      checker.tick(hasPlayed && watch.pcMayRead(nowMs, false) && pcHasRoom(), now);
+      checker.tick(hasPlayed && !hold && watch.pcMayRead(nowMs, false) && pcHasRoom(), now);
       if (syncHeld && !checker.needsTrack()) {
         syncHeld = false;
         pruneEmbLoaders();
@@ -13848,6 +14058,10 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
           showControls();
           return true;
         case KEY.PAUSE:
+          if (hold) {
+            endHold(false);
+            showSpinner(false);
+          }
           videoEl.pause();
           return true;
         case KEY.PLAYPAUSE:
@@ -13916,9 +14130,10 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
             tickRenew(nowMs, now);
             Object.keys(embLoaders).forEach(function (i) {
               var shown = !!currentSub.extracted && currentSub.index === Number(i);
-              if (hasPlayed && watch.pcMayRead(nowMs, shown) && (shown || pcHasRoom())) embLoaders[i].want(heldForSync(Number(i)) ? checker.wantAt() : now);else embLoaders[i].rest();
+              if (hasPlayed && !hold && watch.pcMayRead(nowMs, shown) && (pcHasRoom() || shown && runsOut(embLoaders[i], now))) embLoaders[i].want(heldForSync(Number(i)) ? checker.wantAt() : now);else embLoaders[i].rest();
             });
             tickSyncCheck(nowMs, now);
+            if (fed && ticks % 4 === 2 && pcReading()) askSteady();
             if (++ticks % 20 === 0 && hasPlayed) {
               if (moving()) sampleAhead();
               if (fed) askSteady().then(function () {
@@ -13944,6 +14159,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
       },
       destroy: function destroy() {
         alive = false;
+        if (hold) clearInterval(hold.timer);
         clearInterval(nowTimer);
         onSeek(null);
         nowPlaying(null);
@@ -16412,7 +16628,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
   var REPO = "ArturSenna/kai";
   var REPO_URL = "https://github.com/" + REPO;
   var VERSION2 = "1.2.0";
-  var BUILD = "2026-12-26T22:59:49.224Z";
+  var BUILD = "2026-12-28T23:17:54.163Z";
   var RAW = "https://raw.githubusercontent.com/" + REPO + "/main/";
   var PURGE = "https://purge.jsdelivr.net/gh/" + REPO + "/";
   var FILES = ["package.json", "dist/index.html", "dist/loader.js", "dist/app.js", "dist/app.css", "dist/remote-service.js", "dist/build.json", "dist/jassub/jassub-worker.js"];

@@ -193,6 +193,9 @@ function PlayerView(opts) {
     pausedSince = 0;
     holdPaused = false;
     ahead = { n: 0, sum: 0, min: Infinity, max: 0 };
+    stops = [];
+    endHold(false);
+    begun = null;
     toldSlow = false;
     segments = [];
     segmentsLoaded = false;
@@ -496,7 +499,7 @@ function PlayerView(opts) {
       if (currentAudio !== null && currentAudio !== index) selectEmbeddedAudio(index);
       return;
     }
-    const paused = videoEl.paused && hasPlayed;
+    const paused = videoEl.paused && hasPlayed && !hold;
     const src = openTrack(index);
     reopenAt(whereNow(), { src: src, paused: paused, message: t('Áudio: {lang}', { lang: langName(fileAudio.audio[index].lang) }) });
   }
@@ -730,8 +733,14 @@ function PlayerView(opts) {
     loadSegments();
   });
   videoEl.addEventListener('playing', () => {
-    if (!hasPlayed) {
-      watch.disrupted(Date.now()); // a start or a reopen: its first seconds are not judged
+    if (hold) {
+      if (videoEl.paused) return; // said by the TV for the moment before the pause
+      endHold(false); // the viewer pressed play: no more waiting
+    }
+    const first = !hasPlayed;
+    if (first) {
+      // A start or a reopen: its first seconds are not judged. After a wait for enough film a stop is a stop.
+      watch.disrupted(Date.now() - (heldFor === openings ? streamwatch.SETTLE_MS - 2000 : 0));
       playedAt = Date.now();
       if (throughHelper()) noteTrial(ownTrack !== null ? 'track' : 'all', true);
       // Something else of this video plays: it was the stream the TV didn't want, not the film.
@@ -754,6 +763,7 @@ function PlayerView(opts) {
     }
     hasPlayed = true;
     refreshPreload(); // the TV's own connection is up: the PC may start reading too
+    if (first && holdStart()) return;
     showSpinner(false);
     message('');
     updatePlayBtn();
@@ -761,14 +771,20 @@ function PlayerView(opts) {
   });
   videoEl.addEventListener('pause', () => {
     updatePlayBtn();
+    if (hold) return; // only waiting for more film
     showControls();
     saveProgress();
   });
   videoEl.addEventListener('waiting', () => {
     showSpinner(true);
+    if (begun && moving() && Date.now() - begun.at < EARLY_MS) begun.stops++;
     if (moving()) onStall(watch.waiting(Date.now(), videoEl.currentTime, pcReading()));
   });
-  videoEl.addEventListener('canplay', () => showSpinner(false));
+  // autoplay: off when it was opened again during a pause, which it stays in.
+  videoEl.addEventListener('canplay', () => {
+    if (hold || (!hasPlayed && videoEl.autoplay && holdStart())) return;
+    showSpinner(false);
+  });
   videoEl.addEventListener('timeupdate', () => {
     const now = Date.now();
     if (!videoEl.paused && lastTick) {
@@ -1057,6 +1073,7 @@ function PlayerView(opts) {
   let autoResume = false;
   videoEl.addEventListener('seeked', () => {
     watch.disrupted(Date.now());
+    if (autoResume && hold) autoResume = false; // it plays when enough is in
     if (autoResume) {
       autoResume = false;
       const p = videoEl.play();
@@ -1131,6 +1148,78 @@ function PlayerView(opts) {
     }
   }
 
+  // ---- The start waits for some seconds of film (lib/steady.js) ----
+  // The TV begins with a second or two in hand and then stops a few times before it runs. So its first
+  // picture is held until enough is in; play (or OK on the button) starts it at once.
+  const EARLY_MS = 30000; // stops this soon after the start are counted on their own
+  let hold = null; // { opening, since, timer, again, most, grownAt }
+  let heldFor = 0; // the opening that has had its wait
+  let begun = null; // how the start of this video went: { at, waited, have, stops }
+
+  // true: the video waits. Not for live streams, clips, or a plain link opened again on purpose.
+  function holdStart() {
+    const again = !!begun;
+    const left = videoEl.duration - videoEl.currentTime;
+    if (hold || heldFor === openings || !isFinite(left) || left < 60 || (again && !fed)) return false;
+    heldFor = openings;
+    hold = { opening: openings, since: Date.now(), again: again, most: 0, grownAt: Date.now(), timer: setInterval(lookAtHold, 500) };
+    videoEl.pause();
+    showSpinner(true);
+    lookAtHold();
+    return true;
+  }
+
+  function lookAtHold() {
+    const mine = hold;
+    if (!mine) return;
+    (fed ? askSteady() : Promise.resolve()).then(() => {
+      if (!alive || hold !== mine) return;
+      if (mine.opening !== openings) return endHold(false);
+      if (!videoEl.paused) {
+        // It plays all the same: then it isn't held.
+        endHold(false);
+        return showSpinner(false);
+      }
+      const now = Date.now();
+      let state;
+      // A helper from before this version doesn't say what the player has taken.
+      if (fed && steadyState && steadyState.given !== undefined) state = steady.enoughToStart(steadyState, now - mine.since, mine.again);
+      else {
+        const to = loadedTo(videoEl.currentTime);
+        const have = to === null ? null : to - videoEl.currentTime;
+        if (have > mine.most + 0.2) {
+          mine.most = have;
+          mine.grownAt = now;
+        }
+        state = steady.enoughInPlayer(have, now - mine.since, now - mine.grownAt);
+      }
+      if (!state.ok) return holdText(state);
+      if (!begun) begun = { stops: 0, waited: now - mine.since, have: state.have };
+      begun.at = now;
+      endHold(true);
+    });
+  }
+
+  function holdText(state) {
+    msgEl.classList.add('under');
+    message(t('Carregando o vídeo: {n} de {m} s', { n: Math.floor(Math.min(state.have, state.want)), m: state.want }));
+  }
+
+  function endHold(play) {
+    if (!hold) return;
+    clearInterval(hold.timer);
+    if (!begun) begun = { stops: 0, waited: Date.now() - hold.since, have: 0 };
+    begun.at = Date.now();
+    hold = null;
+    msgEl.classList.remove('under');
+    message('');
+    playedAt = Date.now();
+    watch.disrupted(Date.now() - streamwatch.SETTLE_MS + 2000);
+    if (!play) return;
+    const p = videoEl.play();
+    if (p && p.catch) p.catch(() => {});
+  }
+
   // ---- The stream not keeping up (lib/streamwatch.js) ----
   let watch = streamwatch.Watch();
   let ahead = { n: 0, sum: 0, min: Infinity, max: 0 }; // seconds of video the TV holds past the playhead
@@ -1146,9 +1235,16 @@ function PlayerView(opts) {
     return Object.keys(embLoaders).some((i) => embLoaders[i].reading()) || (!!checker && checker.pcReading());
   }
 
-  // While the film is read ahead: enough of it is in hand for the PC to use the same line.
+  // While the film is read ahead: enough of it is in hand for the PC to use the same line. The PC takes
+  // minutes of the film at full speed each time, for a subtitle track too.
   function pcHasRoom() {
-    return !fed || steady.comfortable(steadyState);
+    return !fed || steady.comfortable(steadyState, pcReading());
+  }
+
+  // The subtitle on screen is about to run out of lines: that can't wait for a full reserve.
+  function runsOut(loader, now) {
+    const in_ = loader.covered(now);
+    return !in_ || in_.to - now < 20;
   }
 
   function onStall(what) {
@@ -1158,9 +1254,33 @@ function PlayerView(opts) {
     askSteady().then(() => {
       if (!alive || opening !== openings) return;
       const verdict = steadyJudge.stall(what, steadyState);
+      noteStop();
       if (verdict === 'leave') restHelper(videoEl.currentTime);
+      else if (verdict === 'wait') waitForPlayer();
       else actOnStall(verdict);
     });
+  }
+
+  // The player stands still with film waiting for it: opened again only if it doesn't go on by itself.
+  function waitForPlayer() {
+    const opening = openings;
+    const at = videoEl.currentTime;
+    actOnStall('stall');
+    setTimeout(() => {
+      if (!alive || opening !== openings) return;
+      if (moving() && Math.abs(videoEl.currentTime - at) < 0.3) actOnStall('reconnect');
+      else {
+        watch.spared();
+        noteStream();
+      }
+    }, steady.STUCK_MS);
+  }
+
+  // The last stops, each with what the helper saw in the minute before it.
+  let stops = [];
+  function noteStop() {
+    const e = steady.explain(steadyState);
+    if (e) stops = stops.concat({ label: 'Stop at ' + fmtTime(videoEl.currentTime) + ': ' + e.why, sub: e.sub }).slice(-5);
   }
 
   function askSteady() {
@@ -1299,10 +1419,13 @@ function PlayerView(opts) {
         sub: s.stalls ? 'first at ' + fmtTime(s.firstAt) + ' · last at ' + fmtTime(s.lastAt) : '',
       },
     ];
+    if (begun) rows.push({ label: 'Start: waited ' + Math.round(begun.waited / 1000) + ' s for ' + Math.round(begun.have) + ' s of film · ' + begun.stops + ' stops in the first ' + EARLY_MS / 1000 + ' s' });
     if (s.stalls) rows.push({ label: 'Reconnects: ' + s.reconnects, sub: 'PC reading the file at ' + s.pcBusy + ' of ' + s.stalls + ' stalls' });
-    rows.push({ label: 'TV buffer ahead: ' + (ahead.n ? Math.round(ahead.sum / ahead.n) + ' s (' + Math.round(ahead.min) + '–' + Math.round(ahead.max) + ')' : 'not reported') });
+    // The browser works this out from the average bitrate, so it can be minutes off.
+    rows.push({ label: 'TV buffer ahead, by its own guess: ' + (ahead.n ? Math.round(ahead.sum / ahead.n) + ' s (' + Math.round(ahead.min) + '–' + Math.round(ahead.max) + ')' : 'not reported') });
     if (!fed) rows.push({ label: 'Read ahead: ' + ({ user: 'off in Settings', tv: steadyOff ? 'the TV turned it down' : 'left out, the TV turned it down before', host: 'resting, nothing came in', helper: 'no helper: restart the TV', file: 'not possible with this file', late: 'the file took too long to open' }[whyNotSteady()] || 'not meant for this stream'), sub: 'file read by the helper: ' + fileaudio.status() + ' · read ahead: ' + trials.describe(store.get(trials.KEY, {}), 'all') });
     if (steadyState && (fed || steadyState.requests)) steady.rows(steadyState, steadyJudge.summary()).forEach((r) => rows.push(r));
+    stops.forEach((r) => rows.push(r));
     const every = renewEvery();
     const perSec = renew.rate(renew.fileBytes(stream), videoEl.duration);
     const ts = tally.summary();
@@ -1335,6 +1458,7 @@ function PlayerView(opts) {
   function reopenAt(pos, how) {
     const planned = !!(how && how.planned);
     const paused = !!(how && how.paused);
+    endHold(false);
     if (planned) watch.reopened(Date.now());
     else watch.disrupted(Date.now());
     tally.opened(planned);
@@ -1661,7 +1785,7 @@ function PlayerView(opts) {
   function extractedSub(index, auto) {
     const loader = embLoader(index);
     // Before the video plays, and while it is short of data, the TV's own connection comes first.
-    if (hasPlayed && watch.pcMayRead(Date.now(), true)) loader.want(videoEl.currentTime);
+    if (hasPlayed && !hold && watch.pcMayRead(Date.now(), true)) loader.want(videoEl.currentTime);
     if (auto && currentSub.kind !== 'off' && !loader.covers(videoEl.currentTime)) {
       pendingEmbedded = { index: index };
       return;
@@ -1904,7 +2028,7 @@ function PlayerView(opts) {
       const d = videoEl.duration;
       checker.start(isFinite(d) && d > 900 ? Math.min(now, d - 780) : now);
     }
-    checker.tick(hasPlayed && watch.pcMayRead(nowMs, false) && pcHasRoom(), now);
+    checker.tick(hasPlayed && !hold && watch.pcMayRead(nowMs, false) && pcHasRoom(), now);
     if (syncHeld && !checker.needsTrack()) {
       syncHeld = false;
       pruneEmbLoaders();
@@ -2225,6 +2349,10 @@ function PlayerView(opts) {
         showControls();
         return true;
       case KEY.PAUSE:
+        if (hold) {
+          endHold(false); // stays paused
+          showSpinner(false);
+        }
         videoEl.pause();
         return true;
       case KEY.PLAYPAUSE:
@@ -2303,10 +2431,12 @@ function PlayerView(opts) {
           // The PC reads the file for subtitles only while the video itself has all it needs.
           Object.keys(embLoaders).forEach((i) => {
             const shown = !!currentSub.extracted && currentSub.index === Number(i);
-            if (hasPlayed && watch.pcMayRead(nowMs, shown) && (shown || pcHasRoom())) embLoaders[i].want(heldForSync(Number(i)) ? checker.wantAt() : now);
+            if (hasPlayed && !hold && watch.pcMayRead(nowMs, shown) && (pcHasRoom() || (shown && runsOut(embLoaders[i], now)))) embLoaders[i].want(heldForSync(Number(i)) ? checker.wantAt() : now);
             else embLoaders[i].rest();
           });
           tickSyncCheck(nowMs, now);
+          // Every second while the PC takes its part of the line, so that it lets go in time.
+          if (fed && ticks % 4 === 2 && pcReading()) askSteady();
           if (++ticks % 20 === 0 && hasPlayed) {
             if (moving()) sampleAhead();
             if (fed) askSteady().then(() => alive && noteStream());
@@ -2330,6 +2460,7 @@ function PlayerView(opts) {
     },
     destroy: () => {
       alive = false;
+      if (hold) clearInterval(hold.timer);
       clearInterval(nowTimer);
       phone.onSeek(null);
       phone.nowPlaying(null);

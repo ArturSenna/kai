@@ -34,12 +34,15 @@ features to Tizen, fully controlled with the Samsung remote.
 > - **Films read ahead on the TV**: file hosts slow down or drop a connection that stays open for a
 >   whole film. The app's helper on the TV fetches the film in pieces over short connections, replaces
 >   the slow ones before the picture stops, uses more of them (up to 8) on a host that gives each one
->   too little, and keeps up to 48 MB in memory (less on a TV that is short of it); the film no longer goes through the TV browser's disk cache. For direct links; can be
+>   too little, and keeps up to 96 MB in memory (less on a TV that is short of it); the film no longer goes through the TV browser's disk cache. For direct links; can be
 >   turned off in Settings → Player → Read the video ahead. The player's controls show how many
 >   seconds are in hand, or why a video isn't read ahead. After updating, restart the TV once.
 > - **A limit on source size** (Settings → Player → Largest source size): heavier sources wait behind
 >   one line at the end of the list, and Smart Choice leaves them for last.
-> - **A stream that still stops keeping up** is reopened where it was, and the PC stops reading the
+> - **A start without stops**: the first picture waits until 10 to 25 seconds of the video are in
+>   (fewer on a fast host), with a count on screen. Play starts it at once.
+> - **A stream that still stops keeping up** is reopened where it was, without losing what was read
+>   ahead (a player that goes on by itself within 4 seconds is left alone), and the PC stops reading the
 >   file for subtitles while the TV is short of data. Settings → Playback diagnostics shows how often
 >   the last videos stalled, and whether the TV's player or the file host was behind it.
 
