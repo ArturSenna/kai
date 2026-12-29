@@ -18,7 +18,6 @@ const COMFORT_SHARE = 0.7; // ...others may use the line too...
 const KEEP_ON = 0.6; // ...and go on until this much of that is left
 const LATELY_S = 6; // the helper having had nothing in these last seconds is why the player stands still now
 export const STUCK_MS = 4000; // a player that has film waiting for it gets this long to go on by itself
-const AGAIN_MS = 100000; // a second such stop within this: it goes on like that
 const HELD_MS = 150000; // what was done about it has helped when there was no other stop for this long
 export const REST_MS = 5 * 60 * 1000; // how long the plain link is used before reading ahead again
 
@@ -113,24 +112,23 @@ export function explain(state) {
 export function Judge() {
   let withData = 0;
   let without = 0;
-  let stood = []; // when the player stood still with film waiting, lately
   let tried = null; // what was done about it last: { what, at, judged }
   let cure = ''; // what has helped in this video: done at the first sign from then on
 
-  // The player stands still with film waiting for it. Returns 'wait' (one stop may be over by itself),
-  // 'refresh' (a seek to where it is: the player starts its decoders afresh) or 'reopen'.
+  // The player stands still with film waiting for it. Returns 'refresh' (a seek to where it is: the player
+  // starts its decoders afresh), 'reopen' or 'wait' (both were just done). At the first stop already: on the
+  // user's TV (2026-12-29, twice) another one came 30 to 45 s later, until it was refreshed, and a refresh
+  // takes no longer than such a stop does by itself (some 2 s).
   function standing(now) {
     if (tried && !tried.judged) {
       tried.judged = true;
       if (now - tried.at >= HELD_MS) cure = tried.what;
       else if (cure === tried.what) cure = '';
     }
-    stood = stood.filter((t) => now - t < AGAIN_MS).concat(now);
     const before = tried && now - tried.at < HELD_MS ? tried.what : '';
     if (before === 'refresh') return 'reopen';
     if (before === 'reopen') return 'wait'; // just done: more of it is only more waiting
-    if (cure) return cure;
-    return stood.length < 2 ? 'wait' : 'refresh';
+    return cure || 'refresh';
   }
 
   let had = -1; // what had come in at the last bad spell (bytes)
@@ -152,7 +150,6 @@ export function Judge() {
     // It was done: 'refresh' or 'reopen'.
     did: (what, now) => {
       tried = { what: what, at: now, judged: false };
-      stood = [];
     },
     summary: () => ({ withData: withData, without: without, cure: cure }),
   };

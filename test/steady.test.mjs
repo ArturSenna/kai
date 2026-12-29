@@ -62,24 +62,25 @@ function stops(j, times) {
   });
 }
 
-test('the player stands still with film waiting: once may be nothing, twice is not', () => {
-  // The report of 2026-12-28: 3 s every 17 s of film. Until fork.16 nothing was ever done about those.
-  assert.deepEqual(stops(Judge(), [0, 20]), ['wait', 'refresh']);
-  assert.deepEqual(stops(Judge(), [0, 200, 400]), ['wait', 'wait', 'wait']); // far apart
+test('the player stands still with film waiting: refreshed at once', () => {
+  // Measured on the TV on 2026-12-29: 36:50 and 37:33, then 44:14 and 44:45; none after the refresh.
+  assert.deepEqual(stops(Judge(), [0]), ['refresh']);
+  assert.deepEqual(stops(Judge(), [0, 200, 1400]), ['refresh', 'refresh', 'refresh']); // each held for a while
 });
 
 test('a refresh that does not hold: the video is opened again, and no more than that for a while', () => {
-  assert.deepEqual(stops(Judge(), [0, 20, 40, 60, 80, 100]), ['wait', 'refresh', 'reopen', 'wait', 'wait', 'wait']);
-  assert.deepEqual(stops(Judge(), [0, 20, 40, 60, 150, 195]), ['wait', 'refresh', 'reopen', 'wait', 'wait', 'refresh']);
+  // The report of 2026-12-28: 3 s every 17 s of film.
+  assert.deepEqual(stops(Judge(), [20, 40, 60, 80, 100]), ['refresh', 'reopen', 'wait', 'wait', 'wait']);
+  assert.deepEqual(stops(Judge(), [20, 40, 60, 150, 195]), ['refresh', 'reopen', 'wait', 'wait', 'refresh']);
 });
 
 test('what has helped once is done at the first sign the next time', () => {
   const j = Judge();
-  assert.deepEqual(stops(j, [0, 20, 1220]), ['wait', 'refresh', 'refresh']);
+  assert.deepEqual(stops(j, [20, 1220]), ['refresh', 'refresh']);
   assert.equal(j.summary().cure, 'refresh');
   assert.deepEqual(stops(j, [2500]), ['refresh']);
   const k = Judge();
-  assert.deepEqual(stops(k, [0, 20, 40, 1240, 1260]), ['wait', 'refresh', 'reopen', 'reopen', 'wait']);
+  assert.deepEqual(stops(k, [20, 40, 1240, 1260]), ['refresh', 'reopen', 'reopen', 'wait']);
   assert.equal(k.summary().cure, ''); // this time it did not hold
 });
 

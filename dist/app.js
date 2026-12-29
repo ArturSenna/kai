@@ -11339,7 +11339,6 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
   var KEEP_ON = 0.6;
   var LATELY_S = 6;
   var STUCK_MS = 4e3;
-  var AGAIN_MS = 1e5;
   var HELD_MS = 15e4;
   var REST_MS = 5 * 60 * 1e3;
   function eligible(url3) {
@@ -11434,7 +11433,6 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
   function Judge() {
     var withData = 0;
     var without = 0;
-    var stood = [];
     var tried = null;
     var cure = "";
     function standing(now) {
@@ -11442,14 +11440,10 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
         tried.judged = true;
         if (now - tried.at >= HELD_MS) cure = tried.what;else if (cure === tried.what) cure = "";
       }
-      stood = stood.filter(function (t2) {
-        return now - t2 < AGAIN_MS;
-      }).concat(now);
       var before = tried && now - tried.at < HELD_MS ? tried.what : "";
       if (before === "refresh") return "reopen";
       if (before === "reopen") return "wait";
-      if (cure) return cure;
-      return stood.length < 2 ? "wait" : "refresh";
+      return cure || "refresh";
     }
     var had = -1;
     return {
@@ -11473,7 +11467,6 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
           at: now,
           judged: false
         };
-        stood = [];
       },
       summary: function summary() {
         return {
@@ -16827,7 +16820,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
   var REPO = "ArturSenna/kai";
   var REPO_URL = "https://github.com/" + REPO;
   var VERSION2 = "1.2.0";
-  var BUILD = "2026-12-29T16:35:02.671Z";
+  var BUILD = "2026-12-29T17:07:44.241Z";
   var RAW = "https://raw.githubusercontent.com/" + REPO + "/main/";
   var PURGE = "https://purge.jsdelivr.net/gh/" + REPO + "/";
   var FILES = ["package.json", "dist/index.html", "dist/loader.js", "dist/app.js", "dist/app.css", "dist/remote-service.js", "dist/build.json", "dist/jassub/jassub-worker.js"];
