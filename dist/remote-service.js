@@ -66,7 +66,9 @@ var LIMITS = {
   provenAfter: MB, // one connection until the player has taken this much: it may only be looking at the header
   requestsPerMinute: 200, // below the ~300 of TorBox; with the smallest pieces still ~130 Mbit/s
   noAnswerMs: 8000, // a connection without a first byte
+  quickMs: 3000, // ...on a host that usually answers at once: single requests get lost there now and then
   lookupMs: 15000, // ...when the link is being looked up as well
+  aloneMs: 3000, // ...which the film waits for only this long, when there is an address that worked
   silentMs: 6000, // ...or that stopped bringing any
   judgeMs: 4000, // how long a connection runs before its speed is judged
   measureMs: 1000,
@@ -203,7 +205,7 @@ function Feed(file, start) {
 }
 
 function piece(from, to) {
-  return { from: from, to: to, at: from, call: null, retryAt: 0, tries: 0, swaps: 0 };
+  return { from: from, to: to, at: from, call: null, retryAt: 0, tries: 0, swaps: 0, mute: 0, address: '' };
 }
 
 function fill(feed, span, data) {
@@ -260,6 +262,7 @@ function drop(feed) {
   Object.keys(feed.blocks).forEach(function (n) { giveBlock(feed.blocks[n]); });
   feed.blocks = {};
   feeds = feeds.filter(function (f) { return f !== feed; });
+  if (!feeds.some(function (f) { return f.file === feed.file; })) stopFinding(feed.file);
   if (!feeds.length) {
     pool = []; // the film is over: the TV gets its memory back
     clearInterval(timer);
@@ -281,6 +284,37 @@ function otherAddress(file) {
     file.lastFinal = file.final;
     file.final = '';
   } else if (file.lastFinal) file.final = file.lastFinal;
+}
+
+// The address this piece was asked at didn't work. bad: it said so, it wasn't only silent.
+function leave(file, span, bad) {
+  if (file.finding || span.address !== file.final) return; // another one is coming, or is here already
+  if (bad) file.bad = true;
+  otherAddress(file);
+}
+
+// The link's look-up takes long: it goes on by itself, only for the address, and the film goes on from
+// the one that worked until then.
+function apart(file, span) {
+  file.finding = { call: span.call, token: span.token, askedAt: span.askedAt };
+  file.lookup = null;
+  file.final = file.lastFinal;
+  span.call = null;
+  span.token = null;
+  span.retryAt = 0;
+}
+
+function stopFinding(file) {
+  var finding = file.finding;
+  file.finding = null;
+  if (finding && finding.call) finding.call.abort();
+}
+
+// How long a connection may take to its first byte: this host's usual time, with room to spare.
+function patience(file) {
+  var seen = (file.firsts || []).slice().sort(function (a, b) { return a - b; });
+  if (seen.length < 3) return LIMITS.noAnswerMs;
+  return Math.min(LIMITS.noAnswerMs, Math.max(LIMITS.quickMs, seen[Math.floor(seen.length / 2)] * 4));
 }
 
 // How many connections at once: what this film turned out to need, but no more than the host took
@@ -326,6 +360,7 @@ function ask(feed, span) {
   var headers = { Accept: '*/*', 'Accept-Encoding': 'identity', Range: 'bytes=' + span.at + '-' + (span.to - 1) };
   if (file.agent) headers['User-Agent'] = file.agent;
   span.token = token;
+  span.address = file.final;
   span.askedAt = now;
   span.gotAt = 0;
   span.firstAt = 0;
@@ -335,6 +370,10 @@ function ask(feed, span) {
   var mine = function () { return span.token === token; };
   var call = openUrl(file.final || file.url, headers, function (err, res, finalUrl) {
     if (!mine()) {
+      if (file.finding && file.finding.token === token) {
+        file.finding = null;
+        if (res && res.statusCode === 206 && sizeOf(res) === file.size) file.final = finalUrl;
+      }
       if (res) call ? call.abort() : res.resume();
       return;
     }
@@ -343,12 +382,18 @@ function ask(feed, span) {
     var range = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(res.headers['content-range'] || '');
     if (res.statusCode !== 206 || !range) return failed(feed, span, 'answered ' + res.statusCode, res.statusCode, parseInt(res.headers['retry-after'], 10) || 0);
     if (Number(range[1]) !== span.at || Number(range[3]) !== file.size) return failed(feed, span, 'gave another file', 404, 0);
-    file.final = finalUrl;
+    // (Not when a newer address came in while this one was being asked.)
+    if (!span.address || !file.final || span.address === file.final) file.final = finalUrl;
+    file.bad = false;
+    if (span.address) file.firsts = (file.firsts || []).concat(Date.now() - now).slice(-9);
+    else span.askedAt = Date.now(); // the look-up's own time isn't the host's
+    span.address = finalUrl;
     res.on('data', function (d) {
       if (!mine()) return;
       var t = Date.now();
       if (!span.firstAt) {
         span.firstAt = span.markAt = t;
+        span.mute = 0;
         span.markBytes = span.at;
       }
       span.gotAt = t;
@@ -367,6 +412,11 @@ function ask(feed, span) {
     res.on('error', cut);
   });
   if (mine()) span.call = call;
+}
+
+function sizeOf(res) {
+  var m = /\/(\d+)$/.exec(res.headers['content-range'] || '');
+  return m ? Number(m[1]) : 0;
 }
 
 // The average speed a connection had, for the diagnostics. Short ones say little.
@@ -398,7 +448,7 @@ function failed(feed, span, why, status, retryAfter) {
     // "Too many": those it still serves are what it allows.
     file.cap = Math.max(1, running(feed));
     file.capUntil = now + LIMITS.calmMs;
-  } else if (status || span.tries >= 2) otherAddress(file);
+  } else if (status || span.tries >= 2) leave(file, span, true);
   span.retryAt = Math.max(now + Math.min(8000, 250 * Math.pow(2, span.tries - 1)), file.calmUntil || 0);
 }
 
@@ -411,7 +461,7 @@ function swap(feed, span, why, dead) {
   file.stats.last = why;
   span.swaps++;
   span.retryAt = 0;
-  if (dead) otherAddress(file);
+  if (dead) leave(file, span, false);
 }
 
 // Bytes a second the film needs.
@@ -464,12 +514,20 @@ function judge(feed, now) {
   var count = running(feed);
   var typical = usual(feed, now);
   var first = urgent(feed);
+  if (file.finding && now - file.finding.askedAt > LIMITS.lookupMs) stopFinding(file);
   feed.spans.slice().forEach(function (s) {
     if (!s.call) return;
     // (Looking the link up again takes the time it takes: cut short, it would have to start over.)
     var waits = s === first && file.lookup !== s ? LIMITS.urgentShare : 1;
+    var waited = now - s.askedAt;
+    if (!s.firstAt && file.lookup === s) {
+      if (waited > LIMITS.lookupMs) swap(feed, s, 'no answer', true);
+      else if (waited > LIMITS.aloneMs && file.lastFinal && !file.bad && now >= (file.capUntil || 0)) apart(file, s);
+      return;
+    }
     if (!s.firstAt) {
-      if (now - s.askedAt > (file.lookup === s ? LIMITS.lookupMs : LIMITS.noAnswerMs) * waits) swap(feed, s, 'no answer', true);
+      // One request may just have got lost: the same address first, another one when that is silent too.
+      if (waited > Math.min(patience(file), LIMITS.noAnswerMs * waits)) swap(feed, s, 'no answer', ++s.mute > 1);
       return;
     }
     if (now - s.gotAt > LIMITS.silentMs * waits) return swap(feed, s, 'went silent', true);

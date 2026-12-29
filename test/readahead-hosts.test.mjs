@@ -89,3 +89,70 @@ test('a dead host is left through a fresh link', opts, async (t) => {
   assert.ok(Buffer.concat(parts).equals(FILM));
   assert.ok(filetracks.streamStatus(file.id).links >= 1);
 });
+
+test('a request the host never answers is asked again at the same address, soon', opts, async (t) => {
+  const lost = []; // every third piece, the first time it is asked for
+  const pieces = new Set();
+  const s = await setup(t, (c) => {
+    const again = pieces.has(c.from);
+    pieces.add(c.from);
+    if (again || pieces.size < 5 || pieces.size % 3) return { rate: 6000 * KB };
+    lost.push(c);
+    return { never: true };
+  });
+  const r = await s.play(0, { rate: 3000 * KB });
+  assert.ok(r.body.equals(FILM));
+  assert.ok(lost.length >= 2, lost.length + ' not answered');
+  for (const c of lost) {
+    const again = s.log.find((x) => x.n > c.n && x.from === c.from);
+    assert.ok(again && again.at - c.at < 300, `asked again after ${again && again.at - c.at} ms`);
+  }
+  assert.equal(s.status().links, 0, 'the link was looked up again');
+});
+
+// /link leads to /film1 at first and to /film2 later on. once: what /link does the second time (ms until
+// it answers, 0: never). /film1 leaves a stretch of the film unanswered `mute` times, then goes on.
+async function lookedUp(t, { mute, answers }) {
+  const seen = [];
+  let links = 0;
+  let left = mute;
+  const host = http.createServer((req, res) => {
+    const [, a, b] = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range);
+    seen.push({ path: req.url, from: Number(a), at: Date.now() });
+    if (req.url === '/link') {
+      const first = ++links === 1;
+      if (!first && !answers) return;
+      return setTimeout(() => res.writeHead(302, { Location: first ? '/film1' : '/film2' }).end(), first ? 0 : answers);
+    }
+    if (req.url === '/film1' && Number(a) > 1500 * KB && left-- > 0) return;
+    const to = b ? Math.min(Number(b), SIZE - 1) : SIZE - 1;
+    res.writeHead(206, { 'Content-Type': 'video/x-matroska', 'Content-Length': to - a + 1, 'Content-Range': `bytes ${a}-${to}/${SIZE}` });
+    res.end(FILM.subarray(Number(a), to + 1));
+  });
+  await new Promise((r) => host.listen(0, r));
+  const helper = http.createServer((req, res) => filetracks.stream(req, res, req.url));
+  await new Promise((r) => helper.listen(0, '127.0.0.1', r));
+  t.after(() => [host, helper].forEach((x) => (x.closeAllConnections(), x.close())));
+  const file = await new Promise((resolve, reject) => filetracks.list(`http://${lan.address}:${host.address().port}/link`, 'TV', (e, r) => (e ? reject(e) : resolve(r))));
+  const res = await fetch(`http://127.0.0.1:${helper.address().port}/api/stream/${file.id}/all/video.mkv`);
+  const parts = [];
+  for await (const d of res.body) parts.push(Buffer.from(d));
+  assert.ok(Buffer.concat(parts).equals(FILM));
+  const asked = seen.filter((x) => x.path === '/link')[1];
+  assert.ok(asked, 'the link was looked up again');
+  return { asked, after: seen.filter((x) => x.at > asked.at + 5), done: Date.now() };
+}
+
+test('a look-up that never answers does not hold the film up: the address that worked goes on', opts, async (t) => {
+  const r = await lookedUp(t, { mute: 6, answers: 0 });
+  const next = r.after.find((x) => x.path === '/film1');
+  assert.ok(next && next.at - r.asked.at < 300, `film asked for again ${next && next.at - r.asked.at} ms after the look-up began`);
+});
+
+test('a look-up that answers late is still used', opts, async (t) => {
+  const r = await lookedUp(t, { mute: Infinity, answers: 450 });
+  assert.ok(r.after.some((x) => x.path === '/film1'), 'the old address was tried meanwhile');
+  const fresh = r.after.find((x) => x.path === '/film2' && x.at - r.asked.at > 455);
+  assert.ok(fresh, 'the film came from the new address');
+  assert.equal(r.after.filter((x) => x.path === '/link').length, 0, 'one look-up was enough');
+});
