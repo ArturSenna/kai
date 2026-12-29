@@ -57,12 +57,13 @@ export function fault(state) {
 // player and in the helper together: fewer when film comes in several times faster than it plays.
 export const START = { fast: 10, usual: 15, slow: 25, mostMs: 25000 };
 const AGAIN = { want: 5, mostMs: 8000 }; // a video opened again half-way: the viewer waits for the second time
+const SILENT_MS = 12000; // a helper busy opening its connections may take seconds to answer: that isn't film in hand
 
 // state: the helper's last answer. again: not the first start of this video.
 // Returns { ok, have, want } (seconds).
 export function enoughToStart(state, waitedMs, again) {
   const most = again ? AGAIN.mostMs : START.mostMs;
-  if (!state || !state.active || !(state.need > 0)) return { ok: waitedMs >= Math.min(most, 5000), have: 0, want: again ? AGAIN.want : START.usual };
+  if (!state || !state.active || !(state.need > 0)) return { ok: waitedMs >= Math.min(most, state ? 5000 : SILENT_MS), have: 0, want: again ? AGAIN.want : START.usual };
   const have = ((state.given || 0) + state.ahead) / state.need;
   const lately = (state.trace || []).slice(-3);
   const times = lately.length ? (lately.reduce((n, s) => n + s[1], 0) / lately.length) * 1024 / state.need : 0; // how much faster than it plays
@@ -72,9 +73,10 @@ export function enoughToStart(state, waitedMs, again) {
 }
 
 // The same for a stream the helper doesn't read ahead: have is what the player says it holds (seconds, null:
-// it doesn't say), stillMs how long that hasn't grown (it takes no more, or gets no more).
+// it doesn't say), stillMs how long that hasn't grown (it takes no more; with next to nothing in hand it
+// gets no more, which is no reason to begin).
 export function enoughInPlayer(have, waitedMs, stillMs) {
-  const ok = have === null ? waitedMs >= 3000 : have >= START.fast || stillMs >= 3000 || waitedMs >= 12000;
+  const ok = have === null ? waitedMs >= 3000 : have >= START.fast || (have >= 1 && stillMs >= 3000) || waitedMs >= 12000;
   return { ok: ok, have: Math.max(0, have || 0), want: START.fast };
 }
 

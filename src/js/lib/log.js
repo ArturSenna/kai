@@ -2,6 +2,7 @@
 let remoteUrl = '';
 const buffer = [];
 let flushing = false;
+const RETRY_MS = 10000; // the PC didn't take it: kept, and sent with what comes after
 
 // Esconde chaves de debrid/API que aparecem nas URLs dos addons (ex.: Torrentio).
 function redact(text) {
@@ -46,8 +47,17 @@ function flush() {
   xhr.setRequestHeader('Content-Type', 'application/json');
   xhr.timeout = 5000;
   xhr.onloadend = () => {
-    flushing = false;
-    if (buffer.length) setTimeout(flush, 200);
+    if (xhr.status === 200) {
+      flushing = false;
+      if (buffer.length) setTimeout(flush, 200);
+      return;
+    }
+    buffer.unshift.apply(buffer, batch);
+    buffer.splice(0, buffer.length - 200);
+    setTimeout(() => {
+      flushing = false;
+      flush();
+    }, RETRY_MS);
   };
   xhr.send(JSON.stringify(batch));
 }
@@ -64,7 +74,11 @@ export const log = {
   },
   setRemote: function (url) {
     remoteUrl = url || '';
+    if (!remoteUrl) buffer.length = 0;
     flush();
+  },
+  remote: function () {
+    return !!remoteUrl;
   },
 };
 

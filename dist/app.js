@@ -4708,6 +4708,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
   var remoteUrl = "";
   var buffer = [];
   var flushing = false;
+  var RETRY_MS = 1e4;
   function redact(text) {
     return text.replace(/((?:realdebrid|alldebrid|premiumize|debridlink|easydebrid|offcloud|torbox|putio|apikey|api_key|token|authKey)(?:=|%3D|:|\/))[A-Za-z0-9._-]{8,}/gi, "$1***");
   }
@@ -4745,8 +4746,17 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
     xhr.setRequestHeader("Content-Type", "application/json");
     xhr.timeout = 5e3;
     xhr.onloadend = function () {
-      flushing = false;
-      if (buffer.length) setTimeout(flush, 200);
+      if (xhr.status === 200) {
+        flushing = false;
+        if (buffer.length) setTimeout(flush, 200);
+        return;
+      }
+      buffer.unshift.apply(buffer, batch2);
+      buffer.splice(0, buffer.length - 200);
+      setTimeout(function () {
+        flushing = false;
+        flush();
+      }, RETRY_MS);
     };
     xhr.send(JSON.stringify(batch2));
   }
@@ -4762,7 +4772,11 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
     },
     setRemote: function setRemote(url3) {
       remoteUrl = url3 || "";
+      if (!remoteUrl) buffer.length = 0;
       flush();
+    },
+    remote: function remote() {
+      return !!remoteUrl;
     }
   };
   window.onerror = function (msg, src, line, col, err) {
@@ -6222,8 +6236,8 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
   }
   function animateScroll(node, prop, target) {
     if (node.__anim) cancelAnimationFrame(node.__anim);
-    var start4 = node[prop];
-    var delta = target - start4;
+    var start5 = node[prop];
+    var delta = target - start5;
     if (!smooth || Math.abs(delta) < 2) {
       node[prop] = target;
       if (scrollHook) scrollHook(node);
@@ -6233,7 +6247,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
     var t0 = Date.now();
     var _step2 = function step() {
       var k = Math.min(1, (Date.now() - t0) / dur);
-      node[prop] = start4 + delta * (1 - Math.pow(1 - k, 3));
+      node[prop] = start5 + delta * (1 - Math.pow(1 - k, 3));
       if (k < 1) node.__anim = requestAnimationFrame(_step2);else {
         node.__anim = null;
         if (scrollHook) scrollHook(node);
@@ -8347,7 +8361,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
   var AT_ONCE = 3;
   var LIST_DAYS = 1;
   var LIST_KEEP_DAYS = 5;
-  var RETRY_MS = 10 * 6e4;
+  var RETRY_MS2 = 10 * 6e4;
   var answers2 = Shelf("theaters", 400);
   var dates = Shelf("cinemaDates", 400);
   var lists = Shelf("digitalList", 1);
@@ -8369,7 +8383,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
       var ids = lists.get("ids", LIST_KEEP_DAYS);
       return ids ? asSet(ids) : null;
     };
-    if (Date.now() - outFailedAt < RETRY_MS) return Promise.resolve(old());
+    if (Date.now() - outFailedAt < RETRY_MS2) return Promise.resolve(old());
     if (!outPromise) {
       outPromise = ready().then(function (ok) {
         return ok ? getJSON(HELPER + "/api/digital", {
@@ -9052,17 +9066,17 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
       var n = eventFields.length;
       var v = line.slice(line.indexOf(":") + 1).split(",");
       if (v.length < n) continue;
-      var start4 = assTime(v[eventFields.indexOf("start")]);
+      var start5 = assTime(v[eventFields.indexOf("start")]);
       var end = assTime(v[eventFields.indexOf("end")]);
-      if (!isFinite(start4) || !isFinite(end) || end <= start4) continue;
+      if (!isFinite(start5) || !isFinite(end) || end <= start5) continue;
       var style = (v[eventFields.indexOf("style")] || "").trim().replace(/^\*/, "");
       var body = assText(v.slice(n - 1).join(","), italicStyles[style]);
       if (!body) continue;
-      var key2 = start4 + "|" + end + "|" + body;
+      var key2 = start5 + "|" + end + "|" + body;
       if (seen[key2]) continue;
       seen[key2] = true;
       cues.push({
-        start: start4,
+        start: start5,
         end: end,
         text: body,
         n: cues.length
@@ -9096,12 +9110,12 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
       while (j < lines.length && lines[j].indexOf("-->") < 0) j++;
       if (j >= lines.length) continue;
       var parts = lines[j].split("-->");
-      var start4 = toSec(parts[0]);
+      var start5 = toSec(parts[0]);
       var end = toSec(parts[1].trim().split(/\s+/)[0]);
-      if (!isFinite(start4) || !isFinite(end)) continue;
+      if (!isFinite(start5) || !isFinite(end)) continue;
       var body = lines.slice(j + 1).join("\n").replace(/\{\\[^}]*\}/g, "").trim();
       if (body) cues.push({
-        start: start4,
+        start: start5,
         end: end,
         text: sanitize(body)
       });
@@ -9307,6 +9321,80 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
       style: find(STYLES, s.subtitleStyle).label,
       color: find(COLORS2, s.subtitleColor).label,
       position: find(POSITIONS, s.subtitlePosition).label
+    };
+  }
+
+  // src/js/lib/livetrace.js
+  var EVERY_MS = 500;
+  var PER_LINE = 10;
+  var HELPER_EVERY = 20;
+  function Lines(perLine) {
+    var since = 0;
+    var rows2 = [];
+    return {
+      // s: { pos, ready, ahead, shown, dropped, moving }. Returns a finished line, or null.
+      add: function add(now, s) {
+        if (!rows2.length) since = now;
+        var num = function num(x, d) {
+          return typeof x === "number" && isFinite(x) ? Number(x.toFixed(d)) : null;
+        };
+        rows2.push([now - since, num(s.pos, 2), s.ready, num(s.ahead, 1), num(s.shown, 0), num(s.dropped, 0), s.moving ? 1 : 0]);
+        if (rows2.length < perLine) return null;
+        var line = JSON.stringify({
+          w: since,
+          s: rows2
+        });
+        rows2 = [];
+        return line;
+      }
+    };
+  }
+  function start(o) {
+    var lines = Lines(PER_LINE);
+    var n = 0;
+    var frames = function frames() {
+      try {
+        return o.video.getVideoPlaybackQuality();
+      } catch (e) {
+        return {};
+      }
+    };
+    var askHelper = function askHelper() {
+      var asked = Date.now();
+      var answer = o.helper();
+      if (!answer) return;
+      answer.then(function (s) {
+        var out = {
+          ms: Date.now() - asked
+        };
+        if (s) {
+          ["active", "content", "waiting", "given", "ahead", "window", "need", "connections", "requests", "swaps", "errors", "dry", "short", "asked", "last"].forEach(function (k) {
+            return out[k] = s[k];
+          });
+          out.trace = (s.trace || []).slice(-HELPER_EVERY * EVERY_MS / 1e3);
+        }
+        o.log.info("helper", JSON.stringify(out));
+      });
+    };
+    var timer = setInterval(function () {
+      var pos = o.video.currentTime;
+      var to = o.loadedTo(pos);
+      var q = frames();
+      var line = lines.add(Date.now(), {
+        pos: pos,
+        ready: o.video.readyState,
+        ahead: to === null ? null : to - pos,
+        shown: q.totalVideoFrames,
+        dropped: q.droppedVideoFrames,
+        moving: o.moving()
+      });
+      if (line) o.log.info("sample", line);
+      if (n++ % HELPER_EVERY === 0) askHelper();
+    }, EVERY_MS);
+    return {
+      stop: function stop() {
+        return clearInterval(timer);
+      }
     };
   }
 
@@ -9570,7 +9658,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
       return false;
     }
   }
-  function start() {
+  function start2() {
     if (started) return;
     started = true;
     request2(BASE + "/api/info", 3e3).then(function (r) {
@@ -9733,7 +9821,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
     }
     return scriptPromise;
   }
-  function start2(videoEl, text, opts) {
+  function start3(videoEl, text, opts) {
     stop();
     var token = {};
     current3 = token;
@@ -9909,9 +9997,9 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
   function streamRows() {
     var list2 = kept();
     if (!list2.length) return null;
-    var line = function line(s, start4) {
+    var line = function line(s, start5) {
       return ((s.rows || []).filter(function (r) {
-        return r.label.indexOf(start4) === 0;
+        return r.label.indexOf(start5) === 0;
       })[0] || {
         label: ""
       }).label;
@@ -11283,10 +11371,11 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
     want: 5,
     mostMs: 8e3
   };
+  var SILENT_MS = 12e3;
   function enoughToStart(state4, waitedMs, again) {
     var most = again ? AGAIN.mostMs : START.mostMs;
     if (!state4 || !state4.active || !(state4.need > 0)) return {
-      ok: waitedMs >= Math.min(most, 5e3),
+      ok: waitedMs >= Math.min(most, state4 ? 5e3 : SILENT_MS),
       have: 0,
       want: again ? AGAIN.want : START.usual
     };
@@ -11304,7 +11393,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
     };
   }
   function enoughInPlayer(have, waitedMs, stillMs) {
-    var ok = have === null ? waitedMs >= 3e3 : have >= START.fast || stillMs >= 3e3 || waitedMs >= 12e3;
+    var ok = have === null ? waitedMs >= 3e3 : have >= START.fast || have >= 1 && stillMs >= 3e3 || waitedMs >= 12e3;
     return {
       ok: ok,
       have: Math.max(0, have || 0),
@@ -11841,6 +11930,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
     var saveTimer = null;
     var watchTimer = null;
     var statusTimer = null;
+    var live = null;
     var mediaUrl = "";
     var viaServer = false;
     var lastTick = 0;
@@ -11893,7 +11983,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
       return opts.isSeries ? nextAfter(sortedVideos(meta), video.id, Date.now()) : null;
     }
     var changing = false;
-    function start4() {
+    function start5() {
       changing = true;
       videoEl.pause();
       setTitle();
@@ -12659,7 +12749,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
           sub: false,
           audio: false
         };
-        start4();
+        start5();
         return;
       }
       if (!triedTranscode && isAvailable()) {
@@ -12855,14 +12945,17 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
         timer: setInterval(lookAtHold, 500)
       };
       videoEl.pause();
+      diag("espera");
       showSpinner(true);
       lookAtHold();
       return true;
     }
     function lookAtHold() {
       var mine = hold;
-      if (!mine) return;
+      if (!mine || mine.asking) return;
+      mine.asking = true;
       (fed ? askSteady() : Promise.resolve()).then(function () {
+        mine.asking = false;
         if (!alive || hold !== mine) return;
         if (mine.opening !== openings) return endHold(false);
         if (!videoEl.paused) {
@@ -12871,7 +12964,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
         }
         var now = Date.now();
         var state4;
-        if (fed && steadyState && steadyState.given !== void 0) state4 = enoughToStart(steadyState, now - mine.since, mine.again);else {
+        if (fed && (!steadyState || steadyState.given !== void 0)) state4 = enoughToStart(steadyState, now - mine.since, mine.again);else {
           var to = loadedTo(videoEl.currentTime);
           var have = to === null ? null : to - videoEl.currentTime;
           if (have > mine.most + 0.2) {
@@ -12900,6 +12993,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
     function endHold(play) {
       if (!hold) return;
       clearInterval(hold.timer);
+      diag("espera-fim:" + (play ? "pronto" : videoEl.paused ? "interrompida" : "tocando") + ":" + (Date.now() - hold.since) + "ms");
       if (!begun) begun = {
         stops: 0,
         waited: Date.now() - hold.since,
@@ -13178,7 +13272,9 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
     function reopenAt(pos, how) {
       var planned = !!(how && how.planned);
       var paused = !!(how && how.paused);
+      var unbegun = !!hold && !begun;
       endHold(false);
+      if (unbegun) begun = null;
       if (planned) watch.reopened(Date.now());else watch.disrupted(Date.now());
       tally.opened(planned);
       pausedSince = 0;
@@ -13834,7 +13930,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
       if (!file.ass || settings2.assStyled === false || !supported()) return renderer.set(file.cues);
       var cs = currentSub;
       renderer.clear();
-      start2(videoEl, file.ass, {
+      start3(videoEl, file.ass, {
         offset: renderer.offset(),
         onFail: function onFail() {
           if (!alive || currentSub !== cs) return;
@@ -14077,7 +14173,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
             sub: false,
             audio: false
           };
-          start4();
+          start5();
         }
       });
     }
@@ -14107,7 +14203,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
             sub: false,
             audio: false
           };
-          start4();
+          start5();
         } else {
           pop();
           openDetails(meta.type, meta.id, {
@@ -14211,7 +14307,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
       onKey: onKey,
       onShow: function onShow() {
         if (!ticker) {
-          start4();
+          start5();
           ticker = setInterval(function () {
             if (controlsOn) updateTimes();
             renderer.update(videoEl.currentTime);
@@ -14243,6 +14339,15 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
           if ("") statusTimer = setInterval(function () {
             return !videoEl.paused && diag("status");
           }, 1e4);
+          if (log.remote()) live = start({
+            video: videoEl,
+            moving: moving,
+            loadedTo: loadedTo,
+            helper: function helper() {
+              return fed && helperFile ? steadyStatus(helperFile, videoEl.duration) : null;
+            },
+            log: log
+          });
         }
         showControls(bar);
       },
@@ -14260,6 +14365,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
         clearInterval(saveTimer);
         clearInterval(watchTimer);
         clearInterval(statusTimer);
+        if (live) live.stop();
         clearTimeout(hideTimer);
         clearTimeout(seekCommitTimer);
         clearInterval(helperTimer);
@@ -14748,7 +14854,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
       });
       focusFirst(modal);
     }
-    function start4(tracks3, all3) {
+    function start5(tracks3, all3) {
       if (!alive) return;
       build(tracks3, all3);
       if (!tested.length) {
@@ -14828,7 +14934,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
     Promise.all([tracks2, fetchSubtitles(o.meta.type, o.video.id, {}).catch(function () {
       return [];
     })]).then(function (r) {
-      if (alive) start4(r[0], r[1]);
+      if (alive) start5(r[0], r[1]);
     });
     return {
       close: close
@@ -15673,7 +15779,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
       if (probeQueue) probeQueue.hold(true);
       var li = libraryItem(meta.id);
       var resumeMs = li && li.state && li.state.video_id === video.id ? li.state.timeOffset : 0;
-      var start4 = function start4(ms) {
+      var start5 = function start5(ms) {
         return openPlayer({
           meta: meta,
           video: video,
@@ -15700,7 +15806,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
         {
           center: true,
           onPick: function onPick(v) {
-            return start4(v);
+            return start5(v);
           },
           onClose: function onClose() {
             return setTimeout(function () {
@@ -15708,7 +15814,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
             }, 0);
           }
         });
-      } else start4(0);
+      } else start5(0);
     }
     function formatDate(iso) {
       var d = new Date(iso);
@@ -16721,7 +16827,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
   var REPO = "ArturSenna/kai";
   var REPO_URL = "https://github.com/" + REPO;
   var VERSION2 = "1.2.0";
-  var BUILD = "2026-12-29T04:27:17.115Z";
+  var BUILD = "2026-12-29T16:35:02.671Z";
   var RAW = "https://raw.githubusercontent.com/" + REPO + "/main/";
   var PURGE = "https://purge.jsdelivr.net/gh/" + REPO + "/";
   var FILES = ["package.json", "dist/index.html", "dist/loader.js", "dist/app.js", "dist/app.css", "dist/remote-service.js", "dist/build.json", "dist/jassub/jassub-worker.js"];
@@ -18258,7 +18364,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
     if (s.devlogUrl) log.setRemote(s.devlogUrl);
     log.info("Iniciando", navigator.userAgent);
     registerTizenKeys();
-    start();
+    start2();
     onOpen(function (ev) {
       goTab("home");
       openDetails(ev.kind, ev.item, ev.video ? {
@@ -18292,9 +18398,9 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
       if (bootEl) bootEl.style.display = "none";
       showPicker(function () {
         if (bootEl) bootEl.style.display = "";
-        start3();
+        start4();
       });
-    } else start3();
+    } else start4();
     document.addEventListener("webOSRelaunch", function () {
       check();
       devLaunch();
@@ -18303,7 +18409,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
       if (!document.hidden) check();
     });
   }
-  function start3() {
+  function start4() {
     reloadProfile();
     var s = settings();
     document.body.classList.toggle("oled", !!s.oled);

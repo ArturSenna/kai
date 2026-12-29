@@ -7,6 +7,7 @@ import * as subs from '../lib/subs.js';
 import * as substyle from '../lib/substyle.js';
 import * as store from '../lib/store.js';
 import { log } from '../lib/log.js';
+import * as livetrace from '../lib/livetrace.js';
 import * as server from '../api/server.js';
 import * as addons from '../api/addons.js';
 import * as stremio from '../api/stremio.js';
@@ -105,6 +106,7 @@ function PlayerView(opts) {
   let saveTimer = null;
   let watchTimer = null;
   let statusTimer = null;
+  let live = null; // the second-by-second record for the PC, while the remote log is on
   let mediaUrl = '';
   let viaServer = false;
   let lastTick = 0;
@@ -1169,7 +1171,7 @@ function PlayerView(opts) {
   // The TV begins with a second or two in hand and then stops a few times before it runs. So its first
   // picture is held until enough is in; play (or OK on the button) starts it at once.
   const EARLY_MS = 30000; // stops this soon after the start are counted on their own
-  let hold = null; // { opening, since, timer, again, most, grownAt }
+  let hold = null; // { opening, since, timer, again, most, grownAt, asking }
   let heldFor = 0; // the opening that has had its wait
   let begun = null; // how the start of this video went: { at, waited, have, stops }
 
@@ -1181,6 +1183,7 @@ function PlayerView(opts) {
     heldFor = openings;
     hold = { opening: openings, since: Date.now(), again: again, most: 0, grownAt: Date.now(), timer: setInterval(lookAtHold, 500) };
     videoEl.pause();
+    diag('espera');
     showSpinner(true);
     lookAtHold();
     return true;
@@ -1188,8 +1191,12 @@ function PlayerView(opts) {
 
   function lookAtHold() {
     const mine = hold;
-    if (!mine) return;
+    // One question at a time: those a busy helper hasn't answered yet would take up all the connections
+    // the browser has for it, and the next ones would never get there.
+    if (!mine || mine.asking) return;
+    mine.asking = true;
     (fed ? askSteady() : Promise.resolve()).then(() => {
+      mine.asking = false;
       if (!alive || hold !== mine) return;
       if (mine.opening !== openings) return endHold(false);
       if (!videoEl.paused) {
@@ -1199,8 +1206,9 @@ function PlayerView(opts) {
       }
       const now = Date.now();
       let state;
-      // A helper from before this version doesn't say what the player has taken.
-      if (fed && steadyState && steadyState.given !== undefined) state = steady.enoughToStart(steadyState, now - mine.since, mine.again);
+      // A helper from before this version doesn't say what the player has taken. One that is only late with
+      // its answer (busy opening its connections) is no reason to begin with nothing in hand.
+      if (fed && (!steadyState || steadyState.given !== undefined)) state = steady.enoughToStart(steadyState, now - mine.since, mine.again);
       else {
         const to = loadedTo(videoEl.currentTime);
         const have = to === null ? null : to - videoEl.currentTime;
@@ -1225,6 +1233,7 @@ function PlayerView(opts) {
   function endHold(play) {
     if (!hold) return;
     clearInterval(hold.timer);
+    diag('espera-fim:' + (play ? 'pronto' : videoEl.paused ? 'interrompida' : 'tocando') + ':' + (Date.now() - hold.since) + 'ms');
     if (!begun) begun = { stops: 0, waited: Date.now() - hold.since, have: 0 };
     begun.at = Date.now();
     hold = null;
@@ -1509,7 +1518,9 @@ function PlayerView(opts) {
   function reopenAt(pos, how) {
     const planned = !!(how && how.planned);
     const paused = !!(how && how.paused);
+    const unbegun = !!hold && !begun;
     endHold(false);
+    if (unbegun) begun = null; // it never got to begin: the next opening waits as the first one would have
     if (planned) watch.reopened(Date.now());
     else watch.disrupted(Date.now());
     tally.opened(planned);
@@ -2506,6 +2517,7 @@ function PlayerView(opts) {
         watchTimer = setInterval(watchdog, 2000);
         // Build de desenvolvimento: estado do buffer a cada 10s no log remoto.
         if (__KAI_DEVLOG__) statusTimer = setInterval(() => !videoEl.paused && diag('status'), 10000);
+        if (log.remote()) live = livetrace.start({ video: videoEl, moving: moving, loadedTo: loadedTo, helper: () => (fed && helperFile ? fileaudio.steadyStatus(helperFile, videoEl.duration) : null), log: log });
       }
       showControls(bar);
     },
@@ -2523,6 +2535,7 @@ function PlayerView(opts) {
       clearInterval(saveTimer);
       clearInterval(watchTimer);
       clearInterval(statusTimer);
+      if (live) live.stop();
       clearTimeout(hideTimer);
       clearTimeout(seekCommitTimer);
       clearInterval(helperTimer);

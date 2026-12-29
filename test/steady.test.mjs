@@ -128,7 +128,10 @@ test('the start waits for a few seconds of film: fewer when it comes in fast', (
   assert.equal(enoughToStart(coming(6, 0, 0, 0), 3000).ok, true); // no more fits
   assert.equal(enoughToStart(coming(2, 3, 1), 1000, true).ok, true); // opened again half-way: 5 s will do
   assert.equal(enoughToStart(null, 1000).ok, false);
-  assert.equal(enoughToStart(null, 5000).ok, true); // the helper doesn't answer: the TV goes on by itself
+  // A helper busy opening its connections answers late: seen on the TV (2026-12-29), a start with nothing in hand.
+  assert.equal(enoughToStart(null, 5000).ok, false);
+  assert.equal(enoughToStart(null, 12000).ok, true); // it doesn't answer at all: the TV goes on by itself
+  assert.equal(enoughToStart(null, 8000, true).ok, true);
 });
 
 test('the start of a stream that is not read ahead', () => {
@@ -136,6 +139,8 @@ test('the start of a stream that is not read ahead', () => {
   assert.equal(enoughInPlayer(11, 2000, 0).ok, true);
   assert.equal(enoughInPlayer(4, 5000, 3000).ok, true); // the player takes no more
   assert.equal(enoughInPlayer(4, 12000, 0).ok, true);
+  assert.equal(enoughInPlayer(0, 4000, 4000).ok, false); // nothing came: that isn't "no more fits"
+  assert.equal(enoughInPlayer(0, 12000, 12000).ok, true);
   assert.equal(enoughInPlayer(null, 1000, 1000).ok, false);
   assert.equal(enoughInPlayer(null, 3000, 3000).ok, true);
 });
