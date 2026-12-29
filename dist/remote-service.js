@@ -78,6 +78,7 @@ var LIMITS = {
   lookMs: 8000, // it may look at the header and the index for this long first...
   looking: 16 * MB, // ...with no more than this read ahead there
   idleMs: 20000, // what was read is kept this long after the player hangs up (it may be reopening)
+  pollMs: 15000, // ...or for as long as the app asks how it goes: a player that is full may hang up and come back a minute later
   stopMs: 3000, // ...and the connections this long
   giveUpMs: 60000, // the player got nothing for this long: it is told the stream broke
   calmMs: 10 * 60 * 1000, // one connection at a time for this long after a host said "too many"
@@ -180,6 +181,7 @@ function Feed(file, start) {
   this.moreAt = 0; // when a connection was last added
   this.since = 0; // when this player connection began
   this.second = null; // what this second brought, for the record
+  this.scan = null; // how far the subtitle tracks are out (filetracks.cjs blank())
   this.proven = false; // the player reads the film from here, it isn't only looking at the header
   if (file.head && start < file.head.length) {
     var s = piece(start, file.head.length);
@@ -551,7 +553,9 @@ function pump(feed) {
       }
       break;
     }
-    var n = Math.min(ready(feed), feed.end + 1 - feed.pos, PIECE_OUT);
+    var there = ready(feed);
+    if (feed.scan && there > 0) there = Math.min(there, clean(feed, feed.pos + there) - feed.pos);
+    var n = Math.min(there, feed.end + 1 - feed.pos, PIECE_OUT);
     if (n <= 0) {
       if (!feed.waitingSince) feed.waitingSince = Date.now();
       break;
@@ -571,6 +575,77 @@ function pump(feed) {
     if (!res.write(out, null, flushedTo(feed, res, feed.pos))) feed.blocked = true;
   }
   trim(feed);
+}
+
+// ---- The film without its subtitle tracks ----
+// The places of the headers gone past, so that a player that goes on from the middle of an element is
+// given a clean film again: file.runs, the newest first, each in the film's order.
+var RUNS = 4;
+var STEPS = 20000; // of one run: well over a hundred megabytes
+
+function clean(feed, end) {
+  var scan = feed.scan;
+  var steps = scan.run;
+  var upTo = feed.hide.blank(scan, feed.hide.hidden, scan.view, feed.pos, end, feed.file.size, steps);
+  if (steps.length > STEPS * 1.5) steps.splice(0, steps.length - STEPS);
+  return upTo;
+}
+
+function startScan(feed, from) {
+  var file = feed.file;
+  file.runs = file.runs || [];
+  var at = from === 0 ? 0 : -1;
+  file.runs.forEach(function (run) {
+    if (at >= 0 || !run.length || run[0] > from || run[run.length - 1] < from) return;
+    var lo = 0;
+    var hi = run.length - 1;
+    while (lo < hi) {
+      var mid = (lo + hi) >> 1;
+      if (run[mid] < from) lo = mid + 1;
+      else hi = mid;
+    }
+    at = run[lo];
+  });
+  var run = [];
+  file.runs = [run].concat(file.runs.filter(function (r) { return r.length; })).slice(0, RUNS);
+  feed.scan = { at: at, seek: from, run: run, view: viewOf(feed) };
+}
+
+// The blocks of a feed as one stretch of the file.
+function viewOf(feed) {
+  var size = LIMITS.block;
+  return {
+    read: function (at, length) {
+      var n = Math.floor(at / size);
+      var off = at - n * size;
+      if (off + length <= size) return feed.blocks[n].slice(off, off + length);
+      return Buffer.concat([feed.blocks[n].slice(off), feed.blocks[n + 1].slice(0, off + length - size)]);
+    },
+    write: function (at, byte) {
+      var n = Math.floor(at / size);
+      feed.blocks[n][at - n * size] = byte;
+    },
+    // Where `what` begins, between from and to; -1: nowhere there.
+    find: function (what, from, to) {
+      for (var at = from; at + what.length <= to;) {
+        var n = Math.floor(at / size);
+        var start = n * size;
+        var stop = Math.min(to, start + size);
+        var hit = feed.blocks[n].slice(0, stop - start).indexOf(what, at - start);
+        if (hit >= 0) return start + hit;
+        // It may lie across two blocks.
+        for (at = Math.max(at, stop - what.length + 1); at < stop && at + what.length <= to; at++) {
+          var piece = this.read(at, what.length);
+          var same = true;
+          for (var i = 0; i < what.length && same; i++) same = piece[i] === what[i];
+          if (same) return at;
+        }
+        at = Math.max(at, stop);
+        if (stop === to) return -1;
+      }
+      return -1;
+    }
+  };
 }
 
 function flushedTo(feed, res, pos) {
@@ -624,7 +699,8 @@ function tick() {
   feeds.slice().forEach(function (feed) {
     if (!feed.res) {
       if (now - feed.idleSince > LIMITS.stopMs) feed.spans.forEach(stopCall);
-      if (now - feed.idleSince > LIMITS.idleMs) drop(feed);
+      var wanted = now - (feed.file.polledAt || 0) < LIMITS.pollMs && freeMemory() >= LIMITS.low;
+      if (now - feed.idleSince > LIMITS.idleMs && !wanted) drop(feed);
       return;
     }
     // The player has settled here: what an earlier place held is given back.
@@ -637,6 +713,7 @@ function tick() {
     if (feed.waitingSince && now - feed.waitingSince > LIMITS.giveUpMs) {
       var res = feed.res;
       feed.file.stats.last = 'gave up: ' + feed.file.stats.last;
+      feed.file.content = false;
       feed.res = null;
       feed.idleSince = now;
       if (res.socket) res.socket.destroy(); // a broken stream, not a short film
@@ -701,7 +778,8 @@ function rewind(feed, start) {
 }
 
 // Answers the player's request for `file` ({ url, final, size, type, head, agent }).
-// change: { patches, end, apply } to alter the first bytes on the way (filetracks.cjs), or null.
+// change: { patches, end, apply } to alter the first bytes on the way (filetracks.cjs), or null; with
+// { hidden, blank } to take tracks out of the whole film.
 function serve(file, req, res, change) {
   if (!file.stats) file.stats = newStats();
   if (!file.asked) file.asked = [];
@@ -727,6 +805,7 @@ function serve(file, req, res, change) {
   var leave = function () {
     gone = true;
     if (!feed || feed.res !== res) return;
+    file.content = !feed.waitingSince; // it hung up by itself, with nothing owed to it
     feed.res = null;
     feed.flushed = feed.pos;
     feed.waitingSince = 0;
@@ -759,6 +838,7 @@ function serve(file, req, res, change) {
     }
     feed.res = res;
     feed.since = Date.now();
+    file.content = false;
     feed.end = to;
     feed.sent = 0;
     feed.blocked = false;
@@ -767,6 +847,9 @@ function serve(file, req, res, change) {
     feed.patches = change ? change.patches : [];
     feed.patchesEnd = change ? change.end : 0;
     feed.patch = change ? change.apply : null;
+    feed.hide = change && change.hidden ? change : null;
+    feed.scan = null;
+    if (feed.hide) startScan(feed, from);
     res.on('drain', function () {
       if (feed.res !== res) return;
       feed.blocked = false;
@@ -786,6 +869,7 @@ function serve(file, req, res, change) {
 // For the app: how the stream is doing. seconds: the film's length, once the app knows it.
 function status(file, seconds) {
   if (seconds > 0) file.seconds = seconds;
+  file.polledAt = Date.now();
   var feed = null;
   feeds.forEach(function (f) {
     if (f.file === file && f.res && (!feed || f.sent > feed.sent)) feed = f;
@@ -793,6 +877,7 @@ function status(file, seconds) {
   var s = file.stats || newStats();
   return {
     active: !!feed,
+    content: !feed && !!file.content, // the player isn't asking for anything: it has all it wants for now
     ahead: feed ? ready(feed) : 0,
     given: feed ? feed.sent : 0, // to the player, on the connection it has now
     window: windowBytes(),
@@ -852,6 +937,12 @@ var module = { exports: {} };
 //   MKVToolNix for Samsung TVs). Until fork.11 the other tracks were given a type players skip
 //   instead: the user's TV (2023, Tizen 7) refused those files, though FFmpeg and GStreamer take them.
 //   MP4: the other audio tracks are labelled as free space.
+//
+// Subtitle tracks (MKV) are taken out on the way too: Samsung's players are reported to stutter on files
+// with some 20 to 30 of them (Emby topic 109844, jellyfin-tizen#289, Plex forum 821426), and remuxing the
+// film without them cured it. The app never shows them through the TV's player. Each entry, in the track
+// list and in the film, becomes padding by its first byte; players skip that, and nothing moves. The list
+// alone won't do: FFmpeg, and so Chrome, drops most of a film that has data of tracks it doesn't list.
 //
 // Runs on the TV's old Node.js, so plain ES5.
 'use strict';
@@ -993,12 +1084,15 @@ function readMkv(read, cb) {
       if (buf.length < e.size) return cb(new Error('the MKV track list is cut short'));
       // always: the list's checksum would no longer be right: it becomes padding.
       // entries: the list, piece by piece: { audio: position in out.audio or -1, at, bytes }.
-      var out = { kind: 'mkv', audio: [], always: [], entries: [] };
+      // subs: the subtitle tracks, { at, number }.
+      var out = { kind: 'mkv', audio: [], always: [], entries: [], subs: [] };
       try {
         children(buf, e.data, function (entry, body) {
           if (entry.id === 0xbf) out.always.push({ at: entry.at, bytes: [0xec] });
           var tr = entry.id === 0xae ? mkvTrack(entry, body) : null;
-          out.entries.push({ audio: tr ? out.audio.length : -1, at: entry.at, bytes: buf.slice(entry.at - e.data, entry.data - e.data + entry.size) });
+          var sub = entry.id === 0xae && !tr ? subtitleNumber(entry, body) : 0;
+          if (sub) out.subs.push({ at: entry.at, number: sub });
+          out.entries.push({ sub: !!sub, audio: tr ? out.audio.length : -1, at: entry.at, bytes: buf.slice(entry.at - e.data, entry.data - e.data + entry.size) });
           if (tr) out.audio.push(tr);
         });
       } catch (x) {
@@ -1009,6 +1103,17 @@ function readMkv(read, cb) {
   }
 
   at(0);
+}
+
+// The number a subtitle track's data goes by, 0 for another kind of track.
+function subtitleNumber(entry, body) {
+  var type = 0;
+  var number = 0;
+  children(body, entry.data, function (e, v) {
+    if (e.id === 0x83) type = uint(v);
+    else if (e.id === 0xd7) number = uint(v);
+  });
+  return type === 17 ? number : 0;
 }
 
 // first, later: what to change in the entry itself when its track is put first or comes later,
@@ -1181,9 +1286,16 @@ function mp4Track(read, trak, cb) {
 
 // ---------- The changes ----------
 // What has to change in the file for a player that takes the first audio track to play `keep` (a
-// position in file.audio): [{ at, bytes }].
-function patchesFor(file, keep) {
-  if (file.kind === 'mkv') return file.always.concat([reordered(file, keep)]);
+// position in file.audio, -1: as they are): [{ at, bytes }]. bare: without the subtitle tracks (MKV).
+function patchesFor(file, keep, bare) {
+  if (file.kind === 'mkv') {
+    var order = keep >= 0 ? reordered(file, keep, bare) : null;
+    var subs = !bare ? [] : file.subs.filter(function (s) {
+      return !order || s.at < order.at || s.at >= order.at + order.bytes.length;
+    }).map(function (s) { return { at: s.at, bytes: [0xec] }; });
+    return file.always.concat(order || [], subs);
+  }
+  if (keep < 0) return [];
   var out = file.always.concat(file.audio[keep].keep);
   file.audio.forEach(function (tr, i) {
     if (i !== keep) out = out.concat(tr.hide);
@@ -1193,7 +1305,7 @@ function patchesFor(file, keep) {
 
 // The part of an MKV's track list from its first audio entry to its last, with `keep` in front of the
 // other audio tracks. Whatever stands between them stays in its place in the order.
-function reordered(file, keep) {
+function reordered(file, keep, bare) {
   var order = [keep];
   var from = -1;
   var to = 0;
@@ -1204,7 +1316,12 @@ function reordered(file, keep) {
     to = i;
   });
   var parts = file.entries.slice(from, to + 1).map(function (e) {
-    if (e.audio < 0) return e.bytes;
+    if (e.audio < 0) {
+      if (!bare || !e.sub) return e.bytes;
+      var gone = Buffer.concat([e.bytes]); // a copy
+      gone[0] = 0xec;
+      return gone;
+    }
     var i = order.shift();
     var bytes = Buffer.concat([file.entries.filter(function (x) { return x.audio === i; })[0].bytes]); // a copy
     file.audio[i][i === keep ? 'first' : 'later'].forEach(function (c) { bytes[c.off] = c.byte; });
@@ -1228,6 +1345,101 @@ function patchesEnd(patches) {
   return patches.reduce(function (most, p) {
     return Math.max(most, p.at + p.bytes.length);
   }, 0);
+}
+
+// ---------- The film without its subtitle tracks ----------
+// Walks through the film in the order it is sent, from one element's header to the next, and turns the
+// data of the tracks in `hidden` ({ number: true }) into padding.
+//   view: { read(at, length) -> Buffer, write(at, byte), find(bytes, from, to) -> place or -1 }: what is held
+//   scan: { at: the next element's header, or -1 while that isn't known, seek: where to look for it from }
+//   from, end: what is held and still to be sent; size: the file's; steps: gets the places of the headers
+// Returns up to where the film may be sent.
+var HEADER = 48; // enough for a block group's header, and its block's
+var AHEAD = 4 * 1024 * 1024; // done this far ahead of the player at a time
+var CLUSTER = bytesOf([0x1f, 0x43, 0xb6, 0x75]);
+// The other elements that stand next to each other in a film, and are stepped over.
+var STEP_OVER = [0x1a45dfa3, 0xe7, 0xa7, 0xab, 0xec, 0x5854, 0xaf, 0x1c53bb6b, 0x1254c367, 0x1941a469, 0x1043a770, 0x114d9b74, 0x1549a966, 0x1654ae6b];
+
+function bytesOf(list) {
+  return Buffer.allocUnsafe ? Buffer.from(list) : new Buffer(list);
+}
+
+function blank(scan, hidden, view, from, end, size, steps) {
+  while (scan.at < from + AHEAD) {
+    if (scan.at < 0) {
+      // A player that starts somewhere else: the next cluster is where the headers are again.
+      var hit = view.find(CLUSTER, scan.seek, end);
+      if (hit < 0) {
+        scan.seek = Math.max(scan.seek, end - CLUSTER.length + 1);
+        return end >= size ? size : Math.max(from, scan.seek);
+      }
+      if (hit + HEADER > end && end < size) {
+        scan.seek = hit;
+        return hit;
+      }
+      if (!isCluster(view.read(hit, Math.min(HEADER, size - hit)), hit)) {
+        scan.seek = hit + 1;
+        continue;
+      }
+      scan.at = hit;
+    }
+    if (scan.at >= size) return end;
+    if (scan.at + HEADER > end && end < size) return Math.min(scan.at, end); // the rest of it is still to come
+    var buf = view.read(scan.at, Math.min(HEADER, size - scan.at));
+    var next = stepOver(buf, scan.at, hidden, view);
+    if (next < 0) {
+      scan.seek = scan.at + 1; // not a header after all
+      scan.at = -1;
+      continue;
+    }
+    steps.push(scan.at);
+    scan.at = next;
+  }
+  return Math.min(scan.at, end);
+}
+
+// Where the element after the one at `at` begins; -1: that is no element of a film.
+function stepOver(buf, at, hidden, view) {
+  try {
+    var e = element(buf, 0, at);
+    if (!e) return -1;
+    if (e.id === 0x18538067 || e.id === 0x1f43b675) return e.data; // the film, a cluster: into it
+    if (e.size < 0) return -1;
+    if (e.id === 0xa3) {
+      if (hidden[trackOf(buf, e.data - at)]) view.write(at, 0xec);
+    } else if (e.id === 0xa0) {
+      var block = element(buf, e.data - at, at);
+      if (block && block.id === 0xa1 && hidden[trackOf(buf, block.data - at)]) view.write(at, 0xec);
+    } else if (e.id === 0xbf) view.write(at, 0xec); // a cluster's checksum: no longer right
+    else if (STEP_OVER.indexOf(e.id) < 0) return -1;
+    return e.data + e.size;
+  } catch (x) {
+    return -1;
+  }
+}
+
+// The track number a block starts with.
+function trackOf(buf, pos) {
+  var len = 1;
+  var mask = 0x80;
+  while (mask && !(buf[pos] & mask)) {
+    len++;
+    mask >>= 1;
+  }
+  var n = buf[pos] & (mask - 1);
+  for (var i = 1; i < len; i++) n = n * 256 + buf[pos + i];
+  return n;
+}
+
+// Those four bytes can stand anywhere in a picture's data: a cluster goes on with its time.
+function isCluster(buf, at) {
+  try {
+    var e = element(buf, 0, at);
+    var first = e && element(buf, e.data - at, at);
+    return !!first && (first.id === 0xe7 || first.id === 0xbf || first.id === 0xec) && first.size >= 0 && first.size < 64;
+  } catch (x) {
+    return false;
+  }
 }
 
 // ---------- Fetching the file ----------
@@ -1354,7 +1566,8 @@ function streams(file) {
 }
 
 // Reads the file's audio tracks:
-// cb(err, { id, kind, audio: [{ lang, title, codec, channels, isDefault }], stream, error }).
+// cb(err, { id, kind, audio: [{ lang, title, codec, channels, isDefault }], subs, stream, error }).
+// subs: how many subtitle tracks play() can leave out.
 // stream: play() can read it ahead for the player. A file it can do that with but whose tracks it
 // can't read has an empty kind, and error says why.
 function list(url, agent, cb) {
@@ -1365,6 +1578,7 @@ function list(url, agent, cb) {
       audio: (file.tracks ? file.tracks.audio : []).map(function (tr) {
         return { lang: tr.lang, title: tr.title, codec: tr.codec, channels: tr.channels, isDefault: tr.isDefault };
       }),
+      subs: file.tracks && file.tracks.subs ? file.tracks.subs.length : 0,
       stream: streams(file),
       error: file.why || undefined
     });
@@ -1397,9 +1611,10 @@ function list(url, agent, cb) {
 }
 
 // The file read ahead (readahead.cjs), for the TV's own player: /api/stream/<id>/<track>/<any name>.
-// track: the audio track the player should play (put first, see above), or "all" for the file as it is.
+// track: the audio track the player should play (put first, see above), or "all" for the file as it is;
+// with "-bare" after it, without the subtitle tracks.
 function stream(req, res, pathname) {
-  var m = /^\/api\/stream\/([0-9a-f]+)\/(\d+|all)\//.exec(pathname) || [];
+  var m = /^\/api\/stream\/([0-9a-f]+)\/(\d+|all)(-bare)?\//.exec(pathname) || [];
   var file = byId(m[1]);
   var keep = m[2] === 'all' ? -1 : parseInt(m[2], 10);
   var refuse = function (status) {
@@ -1409,8 +1624,14 @@ function stream(req, res, pathname) {
   if (req.method !== 'GET' && req.method !== 'HEAD') return refuse(405);
   if (!file || !streams(file) || (keep >= 0 && !(file.tracks && file.tracks.audio[keep]))) return refuse(404);
   if (!file.type || /^(application\/(octet-stream|force-download|x-download)|text\/)/i.test(file.type)) file.type = file.tracks && file.tracks.kind === 'mp4' ? 'video/mp4' : 'video/x-matroska';
-  var patches = keep >= 0 ? patchesFor(file.tracks, keep) : [];
-  readahead.serve(file, req, res, patches.length ? { patches: patches, end: patchesEnd(patches), apply: applyPatches } : null);
+  var bare = !!m[3] && !!file.tracks && !!file.tracks.subs && file.tracks.subs.length > 0;
+  var patches = keep >= 0 || bare ? patchesFor(file.tracks, keep, bare) : [];
+  var hidden = null;
+  if (bare) {
+    hidden = {};
+    file.tracks.subs.forEach(function (s) { hidden[s.number] = true; });
+  }
+  readahead.serve(file, req, res, patches.length ? { patches: patches, end: patchesEnd(patches), apply: applyPatches, hidden: hidden, blank: blank } : null);
 }
 
 // How the reading ahead of a film goes, for the app. seconds: the film's length, when it knows it.
@@ -1507,7 +1728,7 @@ function play(req, res, pathname) {
 
 readahead.use(open);
 
-module.exports = { minStream: MIN_STREAM, readTracks: readTracks, patchesFor: patchesFor, applyPatches: applyPatches, patchesEnd: patchesEnd, allowed: allowed, list: list, play: play, stream: stream, streamStatus: streamStatus };
+module.exports = { minStream: MIN_STREAM, blank: blank, readTracks: readTracks, patchesFor: patchesFor, applyPatches: applyPatches, patchesEnd: patchesEnd, allowed: allowed, list: list, play: play, stream: stream, streamStatus: streamStatus };
 
 })(module);
 return module.exports;
@@ -1803,7 +2024,7 @@ function handle(req, res) {
   // ---- TV side (app on the same TV only) ----
   if (url.pathname === '/api/info') {
     if (!isLocal(req)) return send(res, 403, { error: 'local only' });
-    return send(res, 200, { ip: tvIp(), port: PORT, pin: PIN, last: nextId - 1, version: 8, relay: true, audio: true, stream: true, order: true });
+    return send(res, 200, { ip: tvIp(), port: PORT, pin: PIN, last: nextId - 1, version: 9, relay: true, audio: true, stream: true, order: true });
   }
   if (url.pathname === '/api/events') {
     if (!isLocal(req)) return send(res, 403, { error: 'local only' });

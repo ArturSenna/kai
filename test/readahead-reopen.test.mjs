@@ -49,6 +49,32 @@ test('a player that goes elsewhere: the old place is given up after a while', op
   next.hangUp();
 });
 
+test('a full player that hangs up and comes back much later finds the reserve, while the app is there', opts, async (t) => {
+  const s = await setup(t, () => ({ rate: 6000 * KB }));
+  const film = filmAt(s.url);
+  const first = reader(film, 0);
+  await first.take(1000 * KB);
+  await sleep(300);
+  const { ahead } = readahead.status(film);
+  assert.ok(ahead > 800 * KB);
+  first.hangUp();
+  for (let i = 0; i < 8; i++) {
+    await sleep(100); // twice as long as a reserve is kept for a player that is gone
+    assert.equal(readahead.status(film).content, true);
+  }
+  assert.equal(readahead.held().feeds, 1);
+  const from = first.body().length;
+  const asked = s.log.length;
+  const again = reader(film, from);
+  await again.take(700 * KB);
+  assert.ok(again.body().equals(FILM.subarray(from, from + again.body().length)));
+  assert.ok(s.log.slice(asked).every((c) => c.from >= from + ahead), 'nothing of it asked for again');
+  assert.equal(readahead.status(film).content, false);
+  again.hangUp();
+  await sleep(readahead.LIMITS.idleMs + readahead.LIMITS.pollMs + 100);
+  assert.equal(readahead.held().feeds, 0, 'the app is gone too: the TV gets its memory back');
+});
+
 test('the piece the player waits for is shared out when its connection drags', opts, async (t) => {
   // Every fifth connection is ten times slower than the film; the others are quick.
   const s = await setup(t, (c) => ({ rate: c.n % 5 === 4 ? 90 * KB : 4000 * KB }));

@@ -41,8 +41,12 @@ features to Tizen, fully controlled with the Samsung remote.
 >   one line at the end of the list, and Smart Choice leaves them for last.
 > - **A start without stops**: the first picture waits until 10 to 25 seconds of the video are in
 >   (fewer on a fast host), with a count on screen. Play starts it at once.
+> - **Subtitle tracks are kept from the TV's player** (MKV files read ahead): Samsung's players are
+>   reported to stutter on files with 20 to 30 of them. The app's own subtitles are not affected.
+> - **A player that stands still with film in hand** twice within a short time is started afresh in place,
+>   under a second; if that doesn't hold, the video is opened again.
 > - **A stream that still stops keeping up** is reopened where it was, without losing what was read
->   ahead (a player that goes on by itself within 4 seconds is left alone), and the PC stops reading the
+>   ahead, and the PC stops reading the
 >   file for subtitles while the TV is short of data. Settings → Playback diagnostics shows how often
 >   the last videos stalled, and whether the TV's player or the file host was behind it.
 

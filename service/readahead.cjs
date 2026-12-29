@@ -74,6 +74,7 @@ var LIMITS = {
   lookMs: 8000, // it may look at the header and the index for this long first...
   looking: 16 * MB, // ...with no more than this read ahead there
   idleMs: 20000, // what was read is kept this long after the player hangs up (it may be reopening)
+  pollMs: 15000, // ...or for as long as the app asks how it goes: a player that is full may hang up and come back a minute later
   stopMs: 3000, // ...and the connections this long
   giveUpMs: 60000, // the player got nothing for this long: it is told the stream broke
   calmMs: 10 * 60 * 1000, // one connection at a time for this long after a host said "too many"
@@ -176,6 +177,7 @@ function Feed(file, start) {
   this.moreAt = 0; // when a connection was last added
   this.since = 0; // when this player connection began
   this.second = null; // what this second brought, for the record
+  this.scan = null; // how far the subtitle tracks are out (filetracks.cjs blank())
   this.proven = false; // the player reads the film from here, it isn't only looking at the header
   if (file.head && start < file.head.length) {
     var s = piece(start, file.head.length);
@@ -547,7 +549,9 @@ function pump(feed) {
       }
       break;
     }
-    var n = Math.min(ready(feed), feed.end + 1 - feed.pos, PIECE_OUT);
+    var there = ready(feed);
+    if (feed.scan && there > 0) there = Math.min(there, clean(feed, feed.pos + there) - feed.pos);
+    var n = Math.min(there, feed.end + 1 - feed.pos, PIECE_OUT);
     if (n <= 0) {
       if (!feed.waitingSince) feed.waitingSince = Date.now();
       break;
@@ -567,6 +571,77 @@ function pump(feed) {
     if (!res.write(out, null, flushedTo(feed, res, feed.pos))) feed.blocked = true;
   }
   trim(feed);
+}
+
+// ---- The film without its subtitle tracks ----
+// The places of the headers gone past, so that a player that goes on from the middle of an element is
+// given a clean film again: file.runs, the newest first, each in the film's order.
+var RUNS = 4;
+var STEPS = 20000; // of one run: well over a hundred megabytes
+
+function clean(feed, end) {
+  var scan = feed.scan;
+  var steps = scan.run;
+  var upTo = feed.hide.blank(scan, feed.hide.hidden, scan.view, feed.pos, end, feed.file.size, steps);
+  if (steps.length > STEPS * 1.5) steps.splice(0, steps.length - STEPS);
+  return upTo;
+}
+
+function startScan(feed, from) {
+  var file = feed.file;
+  file.runs = file.runs || [];
+  var at = from === 0 ? 0 : -1;
+  file.runs.forEach(function (run) {
+    if (at >= 0 || !run.length || run[0] > from || run[run.length - 1] < from) return;
+    var lo = 0;
+    var hi = run.length - 1;
+    while (lo < hi) {
+      var mid = (lo + hi) >> 1;
+      if (run[mid] < from) lo = mid + 1;
+      else hi = mid;
+    }
+    at = run[lo];
+  });
+  var run = [];
+  file.runs = [run].concat(file.runs.filter(function (r) { return r.length; })).slice(0, RUNS);
+  feed.scan = { at: at, seek: from, run: run, view: viewOf(feed) };
+}
+
+// The blocks of a feed as one stretch of the file.
+function viewOf(feed) {
+  var size = LIMITS.block;
+  return {
+    read: function (at, length) {
+      var n = Math.floor(at / size);
+      var off = at - n * size;
+      if (off + length <= size) return feed.blocks[n].slice(off, off + length);
+      return Buffer.concat([feed.blocks[n].slice(off), feed.blocks[n + 1].slice(0, off + length - size)]);
+    },
+    write: function (at, byte) {
+      var n = Math.floor(at / size);
+      feed.blocks[n][at - n * size] = byte;
+    },
+    // Where `what` begins, between from and to; -1: nowhere there.
+    find: function (what, from, to) {
+      for (var at = from; at + what.length <= to;) {
+        var n = Math.floor(at / size);
+        var start = n * size;
+        var stop = Math.min(to, start + size);
+        var hit = feed.blocks[n].slice(0, stop - start).indexOf(what, at - start);
+        if (hit >= 0) return start + hit;
+        // It may lie across two blocks.
+        for (at = Math.max(at, stop - what.length + 1); at < stop && at + what.length <= to; at++) {
+          var piece = this.read(at, what.length);
+          var same = true;
+          for (var i = 0; i < what.length && same; i++) same = piece[i] === what[i];
+          if (same) return at;
+        }
+        at = Math.max(at, stop);
+        if (stop === to) return -1;
+      }
+      return -1;
+    }
+  };
 }
 
 function flushedTo(feed, res, pos) {
@@ -620,7 +695,8 @@ function tick() {
   feeds.slice().forEach(function (feed) {
     if (!feed.res) {
       if (now - feed.idleSince > LIMITS.stopMs) feed.spans.forEach(stopCall);
-      if (now - feed.idleSince > LIMITS.idleMs) drop(feed);
+      var wanted = now - (feed.file.polledAt || 0) < LIMITS.pollMs && freeMemory() >= LIMITS.low;
+      if (now - feed.idleSince > LIMITS.idleMs && !wanted) drop(feed);
       return;
     }
     // The player has settled here: what an earlier place held is given back.
@@ -633,6 +709,7 @@ function tick() {
     if (feed.waitingSince && now - feed.waitingSince > LIMITS.giveUpMs) {
       var res = feed.res;
       feed.file.stats.last = 'gave up: ' + feed.file.stats.last;
+      feed.file.content = false;
       feed.res = null;
       feed.idleSince = now;
       if (res.socket) res.socket.destroy(); // a broken stream, not a short film
@@ -697,7 +774,8 @@ function rewind(feed, start) {
 }
 
 // Answers the player's request for `file` ({ url, final, size, type, head, agent }).
-// change: { patches, end, apply } to alter the first bytes on the way (filetracks.cjs), or null.
+// change: { patches, end, apply } to alter the first bytes on the way (filetracks.cjs), or null; with
+// { hidden, blank } to take tracks out of the whole film.
 function serve(file, req, res, change) {
   if (!file.stats) file.stats = newStats();
   if (!file.asked) file.asked = [];
@@ -723,6 +801,7 @@ function serve(file, req, res, change) {
   var leave = function () {
     gone = true;
     if (!feed || feed.res !== res) return;
+    file.content = !feed.waitingSince; // it hung up by itself, with nothing owed to it
     feed.res = null;
     feed.flushed = feed.pos;
     feed.waitingSince = 0;
@@ -755,6 +834,7 @@ function serve(file, req, res, change) {
     }
     feed.res = res;
     feed.since = Date.now();
+    file.content = false;
     feed.end = to;
     feed.sent = 0;
     feed.blocked = false;
@@ -763,6 +843,9 @@ function serve(file, req, res, change) {
     feed.patches = change ? change.patches : [];
     feed.patchesEnd = change ? change.end : 0;
     feed.patch = change ? change.apply : null;
+    feed.hide = change && change.hidden ? change : null;
+    feed.scan = null;
+    if (feed.hide) startScan(feed, from);
     res.on('drain', function () {
       if (feed.res !== res) return;
       feed.blocked = false;
@@ -782,6 +865,7 @@ function serve(file, req, res, change) {
 // For the app: how the stream is doing. seconds: the film's length, once the app knows it.
 function status(file, seconds) {
   if (seconds > 0) file.seconds = seconds;
+  file.polledAt = Date.now();
   var feed = null;
   feeds.forEach(function (f) {
     if (f.file === file && f.res && (!feed || f.sent > feed.sent)) feed = f;
@@ -789,6 +873,7 @@ function status(file, seconds) {
   var s = file.stats || newStats();
   return {
     active: !!feed,
+    content: !feed && !!file.content, // the player isn't asking for anything: it has all it wants for now
     ahead: feed ? ready(feed) : 0,
     given: feed ? feed.sent : 0, // to the player, on the connection it has now
     window: windowBytes(),

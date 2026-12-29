@@ -1,6 +1,7 @@
 // What this TV made of the streams the app's helper gives it, remembered so that a kind the TV
 // refuses isn't tried at the start of every film (each try costs up to 15 seconds).
-//   'track': the film with the wanted audio track put first; 'all': the film as it is, read ahead.
+//   'track': the film with the wanted audio track put first; 'all': the film as it is, read ahead;
+//   'bare': read ahead without its subtitle tracks.
 // Twice refused in a row: left out for a week, then tried again. Once the TV has played a kind, it
 // can: what fails later is a file or its host, so it takes more refusals, and a day is enough.
 // Only what the TV itself turned down counts (lib/steady.js fault()): until fork.15 a file host slow to

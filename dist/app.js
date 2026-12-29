@@ -9917,7 +9917,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
           return line(s, x);
         }).filter(Boolean).join(" · ")
       }, (s.rows || []).filter(function (r) {
-        return r.label.indexOf("Stop at ") === 0;
+        return /^(Stop at |Done about it|Subtitle tracks)/.test(r.label);
       }));
     }, []);
     return [{
@@ -11186,7 +11186,8 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
         return {
           id: file.id,
           audio: file.audio.map(describe),
-          stream: !!file.stream
+          stream: !!file.stream,
+          subs: file.subs || 0
         };
       }, function () {
         last2 = "the helper gave no answer";
@@ -11208,8 +11209,8 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
   function address(file, index) {
     return HELPER + "/api/play/" + file.id + "/" + index + "/video.mkv";
   }
-  function steadyAddress(file, index) {
-    return HELPER + "/api/stream/" + file.id + "/" + (index === null ? "all" : index) + "/video.mkv";
+  function steadyAddress(file, index, bare) {
+    return HELPER + "/api/stream/" + file.id + "/" + (index === null ? "all" : index) + (bare ? "-bare" : "") + "/video.mkv";
   }
   function steadyStatus(file, seconds) {
     var secs = seconds > 0 && isFinite(seconds) ? Math.round(seconds) : 0;
@@ -11241,12 +11242,16 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
   var KEEP_ON = 0.6;
   var LATELY_S = 6;
   var STUCK_MS = 4e3;
+  var AGAIN_MS = 1e5;
+  var HELD_MS = 15e4;
   var REST_MS = 5 * 60 * 1e3;
   function eligible(url3) {
     return /^https?:\/\//i.test(url3 || "") && !/\.(m3u8?|mpd)([?#]|$)/i.test(url3);
   }
   function starved(state4) {
-    if (!state4 || !state4.active || state4.ahead < state4.need * ENOUGH_S) return true;
+    if (!state4) return true;
+    if (!state4.active) return !state4.content;
+    if (state4.ahead < state4.need * ENOUGH_S) return true;
     return (state4.trace || []).slice(-LATELY_S).filter(function (s) {
       return s[3] >= 2;
     }).length >= 2;
@@ -11317,39 +11322,63 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
     };
     var quarters = last3.length * 4;
     var why = "cause unclear";
-    if (starved(state4)) why = "the film came in too slowly";else if (most(7) >= 1e3) why = "the TV was too busy to pass the film on";else if (sum(6) >= quarters / 2) why = "the TV's player had film and stood still";
+    if (starved(state4)) why = "the film came in too slowly";else if (most(7) >= 1e3) why = "the TV was too busy to pass the film on";else if (sum(6) >= quarters / 2 || state4.content) why = "the TV's player had film and stood still";
     var now = last3[last3.length - 1];
-    var low = all3.reduce(function (n, s) {
-      return Math.min(n, s[0]);
-    }, now[0]);
     return {
       why: why,
-      sub: "reserve " + last3[0][0] + " → " + now[0] + " MB in " + last3.length + " s, lowest " + low + " in " + all3.length + " s · in " + perSec(1) + ", out " + perSec(2) + " MB/s · " + now[4] + " connections · free " + now[5] + " MB" + (most(7) >= 300 ? " · late " + most(7) + " ms" : "")
+      // Short: the TV cuts a line off after some 70 letters.
+      sub: "reserve " + last3[0][0] + " → " + now[0] + " MB · late " + most(7) + " ms · out " + perSec(2) + ", in " + perSec(1) + " MB/s · free " + now[5] + " MB"
     };
   }
   function Judge() {
     var withData = 0;
     var without = 0;
+    var stood = [];
+    var tried = null;
+    var cure = "";
+    function standing(now) {
+      if (tried && !tried.judged) {
+        tried.judged = true;
+        if (now - tried.at >= HELD_MS) cure = tried.what;else if (cure === tried.what) cure = "";
+      }
+      stood = stood.filter(function (t2) {
+        return now - t2 < AGAIN_MS;
+      }).concat(now);
+      var before = tried && now - tried.at < HELD_MS ? tried.what : "";
+      if (before === "refresh") return "reopen";
+      if (before === "reopen") return "wait";
+      if (cure) return cure;
+      return stood.length < 2 ? "wait" : "refresh";
+    }
     var had = -1;
     return {
       // what: the answer of lib/streamwatch.js to a stall. Returns what to do about it: the same,
-      // 'leave' when next to nothing comes in through the helper: the plain link, for a while, or
-      // 'wait': film is there for the player. Most such stops are over in two seconds, and opening the
-      // video again takes longer and empties the player: only if it still stands after STUCK_MS.
-      stall: function stall(what, state4) {
+      // 'leave' when next to nothing comes in through the helper: the plain link, for a while, or, when
+      // film is there for the player, 'wait', 'refresh' or 'reopen' (standing()).
+      stall: function stall(what, state4, now) {
         var dry = starved(state4);
         if (dry) without++;else withData++;
-        if (what === "reconnect" && !dry) return "wait";
+        if (!dry) return standing(now);
         if (what !== "reconnect") return what;
         var bytes = state4 ? state4.bytes : 0;
         var stuck = had >= 0 && bytes - had < (state4 ? state4.need * TRICKLE_S : 1);
         had = stuck ? -1 : bytes;
         return stuck ? "leave" : "stall";
       },
+      // It was done: 'refresh' or 'reopen'.
+      did: function did(what, now) {
+        tried = {
+          what: what,
+          at: now,
+          judged: false
+        };
+        stood = [];
+      },
       summary: function summary() {
         return {
           withData: withData,
-          without: without
+          without: without,
+          cure: cure
         };
       }
     };
@@ -11821,6 +11850,8 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
     var fed = false;
     var refused = [];
     var steadyOff = false;
+    var bare = false;
+    var bareRefused = false;
     var steadyRestUntil = 0;
     var trackRestUntil = 0;
     var toldOff = false;
@@ -11867,6 +11898,9 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
       helperFile = null;
       fed = false;
       refused = [];
+      bare = false;
+      bareRefused = false;
+      acts = [];
       steadyOff = false;
       steadyRestUntil = 0;
       trackRestUntil = 0;
@@ -12043,7 +12077,8 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
     }
     function addressNow() {
       fed = !!helperFile && helperFile.stream && maySteady();
-      if (fed) return steadyAddress(helperFile, ownTrack);
+      bare = fed && helperFile.subs > 0 && !bareRefused && worthTrying2("bare");
+      if (fed) return steadyAddress(helperFile, ownTrack, bare);
       return ownTrack === null ? mediaUrl : address(fileAudio, ownTrack);
     }
     function addressToOpen() {
@@ -12069,7 +12104,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
       return ownTrack !== null || fed;
     }
     function refuseHelper(how, detail) {
-      var kind = ownTrack !== null ? "track" : "all";
+      var kind = bare ? "bare" : ownTrack !== null ? "track" : "all";
       log.warn("A TV não abriu o vídeo pelo ajudante (" + kind + "): " + how);
       var entry2 = {
         kind: kind,
@@ -12079,11 +12114,14 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
       };
       refused.push(entry2);
       if (fed && steadyState) entry2.asked = "asked the helper " + steadyState.asked + " times, took " + Math.round(steadyState.taken / 1024) + " KB";
-      if (ownTrack !== null) trackRefused = true;else steadyOff = true;
-      ownTrack = null;
+      if (kind === "bare") bareRefused = true;else {
+        if (kind === "track") trackRefused = true;else steadyOff = true;
+        ownTrack = null;
+      }
       reopenAt(whereNow());
     }
-    function restHelper(pos) {
+    function restHelper(pos, why) {
+      acted("plain link (" + why + ")", pos);
       log.warn("Leitura adiantada: sem dados do servidor do vídeo; link direto por " + REST_MS / 6e4 + " min");
       if (!fed) {
         trackRefused = true;
@@ -12134,7 +12172,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
         var waited = Date.now() - opened;
         if (waited >= DATA_MS) {
           clearInterval(helperTimer);
-          restHelper(whereNow());
+          restHelper(whereNow(), "no picture in " + DATA_MS / 1e3 + " s");
         } else if (videoEl.readyState < 1 && waited >= HEADER_MS && !asked) {
           asked = true;
           whoseFault("").then(function (who) {
@@ -12408,6 +12446,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
         watch.disrupted(Date.now() - (heldFor === openings ? SETTLE_MS - 2e3 : 0));
         playedAt = Date.now();
         if (throughHelper()) noteTrial(ownTrack !== null ? "track" : "all", true);
+        if (bare) noteTrial("bare", true);
         refused.filter(function (r) {
           return !r.noted;
         }).forEach(function (r) {
@@ -12591,7 +12630,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
         var detail = err && err.message ? String(err.message).slice(0, 80) : "";
         whoseFault("tv").then(function (who) {
           if (!alive || opening !== openings) return;
-          if (hasPlayed || who !== "tv") restHelper(pos);else refuseHelper(how, detail);
+          if (hasPlayed || who !== "tv") restHelper(pos, how);else refuseHelper(how, detail);
         });
         return;
       }
@@ -12889,22 +12928,46 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
       var opening = openings;
       askSteady().then(function () {
         if (!alive || opening !== openings) return;
-        var verdict2 = steadyJudge.stall(what, steadyState);
+        var verdict2 = steadyJudge.stall(what, steadyState, Date.now());
         noteStop();
-        if (verdict2 === "leave") restHelper(videoEl.currentTime);else if (verdict2 === "wait") waitForPlayer();else actOnStall(verdict2);
+        var standing = verdict2 === "wait" || verdict2 === "refresh" || verdict2 === "reopen";
+        if (standing && what === "reconnect") watch.spared();
+        if (verdict2 === "leave") restHelper(videoEl.currentTime, "nothing came in");else if (verdict2 === "refresh") refreshPlayer();else if (verdict2 === "reopen") openAfresh();else if (verdict2 === "wait") waitForPlayer(STUCK_MS);else actOnStall(verdict2);
       });
     }
-    function waitForPlayer() {
+    var acts = [];
+    function acted(what, pos) {
+      acts = acts.concat(fmtTime(pos) + " " + what).slice(-6);
+    }
+    function refreshPlayer() {
+      var pos = videoEl.currentTime;
+      steadyJudge.did("refresh", Date.now());
+      acted("refreshed", pos);
+      log.info("Player parado com vídeo pronto: recomeço no mesmo ponto");
+      watch.disrupted(Date.now());
+      try {
+        videoEl.currentTime = pos;
+      } catch (e) {
+        return openAfresh();
+      }
+      noteStream();
+      waitForPlayer(STUCK_MS + 2e3);
+    }
+    function openAfresh() {
+      var pos = videoEl.currentTime;
+      steadyJudge.did("reopen", Date.now());
+      acted("opened again", pos);
+      noteStream();
+      reopenAt(pos);
+    }
+    function waitForPlayer(ms) {
       var opening = openings;
       var at = videoEl.currentTime;
-      actOnStall("stall");
+      diag("parado-com-video");
       setTimeout(function () {
-        if (!alive || opening !== openings) return;
-        if (moving() && Math.abs(videoEl.currentTime - at) < 0.3) actOnStall("reconnect");else {
-          watch.spared();
-          noteStream();
-        }
-      }, STUCK_MS);
+        if (!alive || opening !== openings || videoEl.paused || videoEl.ended || seekTarget !== null) return;
+        if (Math.abs(videoEl.currentTime - at) < 0.3) openAfresh();else noteStream();
+      }, ms);
     }
     var stops = [];
     function noteStop() {
@@ -13030,6 +13093,14 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
       if (begun) rows2.push({
         label: "Start: waited " + Math.round(begun.waited / 1e3) + " s for " + Math.round(begun.have) + " s of film · " + begun.stops + " stops in the first " + EARLY_MS / 1e3 + " s"
       });
+      if (acts.length) rows2.push({
+        label: "Done about it: " + acts.slice(-3).join(" · "),
+        sub: acts.slice(0, -3).join(" · ")
+      });
+      if (helperFile && helperFile.subs) rows2.push({
+        label: "Subtitle tracks in the file: " + helperFile.subs + " · " + (bare ? "left out for the TV" : fed ? "left in" + (bareRefused ? ", the TV turned it down without them" : "") : "not read ahead"),
+        sub: "without them: " + describe2(get(KEY3, {}), "bare")
+      });
       if (s.stalls) rows2.push({
         label: "Reconnects: " + s.reconnects,
         sub: "PC reading the file at " + s.pcBusy + " of " + s.stalls + " stalls"
@@ -13074,7 +13145,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
       });
       refused.forEach(function (r) {
         return rows2.push({
-          label: "Refused by the TV: " + (r.kind === "track" ? "the track put first" : "the film read ahead") + " · " + r.how,
+          label: "Refused by the TV: " + (r.kind === "bare" ? "the film without subtitle tracks" : r.kind === "track" ? "the track put first" : "the film read ahead") + " · " + r.how,
           sub: [r.asked, r.detail].filter(Boolean).join(" · ")
         });
       });
@@ -16628,7 +16699,7 @@ function _typeof(o) { "@babel/helpers - typeof"; return _typeof = "function" == 
   var REPO = "ArturSenna/kai";
   var REPO_URL = "https://github.com/" + REPO;
   var VERSION2 = "1.2.0";
-  var BUILD = "2026-12-28T23:17:54.163Z";
+  var BUILD = "2026-12-29T04:05:45.269Z";
   var RAW = "https://raw.githubusercontent.com/" + REPO + "/main/";
   var PURGE = "https://purge.jsdelivr.net/gh/" + REPO + "/";
   var FILES = ["package.json", "dist/index.html", "dist/loader.js", "dist/app.js", "dist/app.css", "dist/remote-service.js", "dist/build.json", "dist/jassub/jassub-worker.js"];

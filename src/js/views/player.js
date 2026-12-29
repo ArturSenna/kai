@@ -124,6 +124,8 @@ function PlayerView(opts) {
   let fed = false; // the TV was given the film read ahead by the helper (lib/steady.js)
   let refused = []; // what the TV refused of this video: [{ kind, how, asked }] (lib/tvtrials.js)
   let steadyOff = false; // ...which the TV turned down for this video
+  let bare = false; // ...without the file's subtitle tracks
+  let bareRefused = false;
   let steadyRestUntil = 0; // ...or is left alone until then: next to nothing came in through it
   let trackRestUntil = 0; // the same for the stream with the audio track put first
   let toldOff = false; // the viewer was told that this video isn't read ahead
@@ -166,6 +168,9 @@ function PlayerView(opts) {
     helperFile = null;
     fed = false;
     refused = [];
+    bare = false;
+    bareRefused = false;
+    acts = [];
     steadyOff = false;
     steadyRestUntil = 0;
     trackRestUntil = 0;
@@ -375,7 +380,8 @@ function PlayerView(opts) {
   // audio track picked.
   function addressNow() {
     fed = !!helperFile && helperFile.stream && maySteady();
-    if (fed) return fileaudio.steadyAddress(helperFile, ownTrack);
+    bare = fed && helperFile.subs > 0 && !bareRefused && worthTrying('bare');
+    if (fed) return fileaudio.steadyAddress(helperFile, ownTrack, bare);
     return ownTrack === null ? mediaUrl : fileaudio.address(fileAudio, ownTrack);
   }
 
@@ -406,22 +412,26 @@ function PlayerView(opts) {
   }
 
   // The TV turned the helper's stream down. how: what it did, for the diagnostics. One step back at a
-  // time: without the change to the audio tracks (the TV's own switch does that then), then the plain
-  // link.
+  // time: with the subtitle tracks left in, then without the change to the audio tracks (the TV's own
+  // switch does that then), then the plain link.
   function refuseHelper(how, detail) {
-    const kind = ownTrack !== null ? 'track' : 'all';
+    const kind = bare ? 'bare' : ownTrack !== null ? 'track' : 'all';
     log.warn('A TV não abriu o vídeo pelo ajudante (' + kind + '): ' + how);
     const entry = { kind: kind, how: how, asked: '', detail: detail || '' };
     refused.push(entry);
     if (fed && steadyState) entry.asked = 'asked the helper ' + steadyState.asked + ' times, took ' + Math.round(steadyState.taken / 1024) + ' KB';
-    if (ownTrack !== null) trackRefused = true;
-    else steadyOff = true;
-    ownTrack = null;
+    if (kind === 'bare') bareRefused = true;
+    else {
+      if (kind === 'track') trackRefused = true;
+      else steadyOff = true;
+      ownTrack = null;
+    }
     reopenAt(whereNow());
   }
 
   // Next to nothing comes in through the helper, which isn't the TV's doing: the plain link for a while.
-  function restHelper(pos) {
+  function restHelper(pos, why) {
+    acted('plain link (' + why + ')', pos);
     log.warn('Leitura adiantada: sem dados do servidor do vídeo; link direto por ' + steady.REST_MS / 60000 + ' min');
     if (!fed) {
       // Only passed on by the helper, for its audio track: the TV is asked for the track instead.
@@ -475,7 +485,7 @@ function PlayerView(opts) {
       const waited = Date.now() - opened;
       if (waited >= DATA_MS) {
         clearInterval(helperTimer);
-        restHelper(whereNow());
+        restHelper(whereNow(), 'no picture in ' + DATA_MS / 1000 + ' s');
       } else if (videoEl.readyState < 1 && waited >= HEADER_MS && !asked) {
         asked = true;
         whoseFault('').then((who) => {
@@ -743,6 +753,7 @@ function PlayerView(opts) {
       watch.disrupted(Date.now() - (heldFor === openings ? streamwatch.SETTLE_MS - 2000 : 0));
       playedAt = Date.now();
       if (throughHelper()) noteTrial(ownTrack !== null ? 'track' : 'all', true);
+      if (bare) noteTrial('bare', true);
       // Something else of this video plays: it was the stream the TV didn't want, not the film.
       refused.filter((r) => !r.noted).forEach((r) => {
         r.noted = true;
@@ -937,7 +948,7 @@ function PlayerView(opts) {
       const detail = err && err.message ? String(err.message).slice(0, 80) : '';
       whoseFault('tv').then((who) => {
         if (!alive || opening !== openings) return;
-        if (hasPlayed || who !== 'tv') restHelper(pos);
+        if (hasPlayed || who !== 'tv') restHelper(pos, how);
         else refuseHelper(how, detail);
       });
       return;
@@ -1253,27 +1264,59 @@ function PlayerView(opts) {
     const opening = openings;
     askSteady().then(() => {
       if (!alive || opening !== openings) return;
-      const verdict = steadyJudge.stall(what, steadyState);
+      const verdict = steadyJudge.stall(what, steadyState, Date.now());
       noteStop();
-      if (verdict === 'leave') restHelper(videoEl.currentTime);
-      else if (verdict === 'wait') waitForPlayer();
+      const standing = verdict === 'wait' || verdict === 'refresh' || verdict === 'reopen';
+      if (standing && what === 'reconnect') watch.spared(); // that is decided here
+      if (verdict === 'leave') restHelper(videoEl.currentTime, 'nothing came in');
+      else if (verdict === 'refresh') refreshPlayer();
+      else if (verdict === 'reopen') openAfresh();
+      else if (verdict === 'wait') waitForPlayer(steady.STUCK_MS);
       else actOnStall(verdict);
     });
   }
 
-  // The player stands still with film waiting for it: opened again only if it doesn't go on by itself.
-  function waitForPlayer() {
+  // What was done about this video's stops, for the diagnostics.
+  let acts = [];
+  function acted(what, pos) {
+    acts = acts.concat(fmtTime(pos) + ' ' + what).slice(-6);
+  }
+
+  // A seek to where it is already: the player lets go of all it holds and starts its decoders afresh, with
+  // the film still in its memory. Much quicker than opening the video again.
+  function refreshPlayer() {
+    const pos = videoEl.currentTime;
+    steadyJudge.did('refresh', Date.now());
+    acted('refreshed', pos);
+    log.info('Player parado com vídeo pronto: recomeço no mesmo ponto');
+    watch.disrupted(Date.now());
+    try {
+      videoEl.currentTime = pos;
+    } catch (e) {
+      return openAfresh();
+    }
+    noteStream();
+    waitForPlayer(steady.STUCK_MS + 2000);
+  }
+
+  function openAfresh() {
+    const pos = videoEl.currentTime;
+    steadyJudge.did('reopen', Date.now());
+    acted('opened again', pos);
+    noteStream();
+    reopenAt(pos);
+  }
+
+  // The player stands still with film waiting for it: opened again if it doesn't go on by itself.
+  function waitForPlayer(ms) {
     const opening = openings;
     const at = videoEl.currentTime;
-    actOnStall('stall');
+    diag('parado-com-video');
     setTimeout(() => {
-      if (!alive || opening !== openings) return;
-      if (moving() && Math.abs(videoEl.currentTime - at) < 0.3) actOnStall('reconnect');
-      else {
-        watch.spared();
-        noteStream();
-      }
-    }, steady.STUCK_MS);
+      if (!alive || opening !== openings || videoEl.paused || videoEl.ended || seekTarget !== null) return;
+      if (Math.abs(videoEl.currentTime - at) < 0.3) openAfresh();
+      else noteStream();
+    }, ms);
   }
 
   // The last stops, each with what the helper saw in the minute before it.
@@ -1420,6 +1463,8 @@ function PlayerView(opts) {
       },
     ];
     if (begun) rows.push({ label: 'Start: waited ' + Math.round(begun.waited / 1000) + ' s for ' + Math.round(begun.have) + ' s of film · ' + begun.stops + ' stops in the first ' + EARLY_MS / 1000 + ' s' });
+    if (acts.length) rows.push({ label: 'Done about it: ' + acts.slice(-3).join(' · '), sub: acts.slice(0, -3).join(' · ') });
+    if (helperFile && helperFile.subs) rows.push({ label: 'Subtitle tracks in the file: ' + helperFile.subs + ' · ' + (bare ? 'left out for the TV' : fed ? 'left in' + (bareRefused ? ', the TV turned it down without them' : '') : 'not read ahead'), sub: 'without them: ' + trials.describe(store.get(trials.KEY, {}), 'bare') });
     if (s.stalls) rows.push({ label: 'Reconnects: ' + s.reconnects, sub: 'PC reading the file at ' + s.pcBusy + ' of ' + s.stalls + ' stalls' });
     // The browser works this out from the average bitrate, so it can be minutes off.
     rows.push({ label: 'TV buffer ahead, by its own guess: ' + (ahead.n ? Math.round(ahead.sum / ahead.n) + ' s (' + Math.round(ahead.min) + '–' + Math.round(ahead.max) + ')' : 'not reported') });
@@ -1446,7 +1491,7 @@ function PlayerView(opts) {
       label: 'Audio: ' + (ownTrack !== null ? 'track #' + ownTrack + ' put first by the helper' : tvAsked ? 'track #' + currentAudio + ' asked of the TV · ' + tvAsked : currentAudio !== null ? 'track #' + currentAudio : 'the file as it is'),
       sub: 'file read by the helper: ' + fileaudio.status() + ' · track put first: ' + (fileaudio.canOrder() ? trials.describe(store.get(trials.KEY, {}), 'track') : 'needs a TV restart'),
     });
-    refused.forEach((r) => rows.push({ label: 'Refused by the TV: ' + (r.kind === 'track' ? 'the track put first' : 'the film read ahead') + ' · ' + r.how, sub: [r.asked, r.detail].filter(Boolean).join(' · ') }));
+    refused.forEach((r) => rows.push({ label: 'Refused by the TV: ' + (r.kind === 'bare' ? 'the film without subtitle tracks' : r.kind === 'track' ? 'the track put first' : 'the film read ahead') + ' · ' + r.how, sub: [r.asked, r.detail].filter(Boolean).join(' · ') }));
     rows.push({ label: 'Subtitle pre-load: ' + preload });
     rows.push(syncRow());
     probe.stream(rows, { title: (meta.name || '') + (opts.isSeries ? ' ' + epLabel(video.season, video.episode) : ''), size: renew.fileBytes(stream) });

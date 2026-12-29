@@ -17,6 +17,7 @@ let last = 'not asked'; // for Settings → Playback diagnostics
 // mute }], stream }, or null when there is no helper, or it can't read this file (HLS...). mute: a
 // format Samsung TVs don't decode. stream: the helper can read the film ahead (lib/steady.js); it can
 // do that with some files whose tracks it can't read (AVI...), and `audio` is empty then.
+// subs: the subtitle tracks it can leave out for the TV's player.
 export function read(url) {
   return relay.ready().then(() => {
     if (!relay.hasAudio()) {
@@ -30,7 +31,7 @@ export function read(url) {
           return null;
         }
         last = file.kind ? file.kind + ', ' + file.audio.length + ' audio' : 'not readable: ' + file.error;
-        return { id: file.id, audio: file.audio.map(describe), stream: !!file.stream };
+        return { id: file.id, audio: file.audio.map(describe), stream: !!file.stream, subs: file.subs || 0 };
       },
       () => {
         last = 'the helper gave no answer';
@@ -58,8 +59,9 @@ export function address(file, index) {
 }
 
 // The film read ahead by the helper, with audio track `index` put first (null: the file as it is).
-export function steadyAddress(file, index) {
-  return relay.HELPER + '/api/stream/' + file.id + '/' + (index === null ? 'all' : index) + '/video.mkv';
+// bare: without its subtitle tracks, which the TV's player never shows but may choke on.
+export function steadyAddress(file, index, bare) {
+  return relay.HELPER + '/api/stream/' + file.id + '/' + (index === null ? 'all' : index) + (bare ? '-bare' : '') + '/video.mkv';
 }
 
 // How the reading ahead goes; also tells the helper the film's length (s), to know what the film

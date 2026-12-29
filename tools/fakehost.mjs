@@ -16,7 +16,7 @@ Object.assign(readahead.LIMITS, {
   block: 64 * KB, behind: 128 * KB, minWindow: 1536 * KB, maxWindow: 1536 * KB, firstPiece: 512 * KB, minPiece: 128 * KB, maxPiece: 512 * KB,
   provenAfter: 128 * KB, moreEveryMs: 100, requestsPerMinute: 1000, noAnswerMs: 400, lookupMs: 600, silentMs: 300, judgeMs: 250, measureMs: 100,
   leastWindow: 1536 * KB, low: 1024 * KB, urgentSeconds: 0.5, urgentPiece: 64 * KB, rejoin: 2048 * KB, lookMs: 300, looking: 512 * KB,
-  idleMs: 400, stopMs: 100, giveUpMs: 1500, tickMs: 20, defaultSeconds: 12,
+  idleMs: 400, pollMs: 200, stopMs: 100, giveUpMs: 1500, tickMs: 20, defaultSeconds: 12,
 });
 filetracks.minStream = 1;
 

@@ -126,7 +126,7 @@ function streamRows() {
   const list = kept();
   if (!list.length) return null;
   const line = (s, start) => ((s.rows || []).filter((r) => r.label.indexOf(start) === 0)[0] || { label: '' }).label;
-  const earlier = list.slice(1).reduce((out, s) => out.concat({ label: about(s), sub: ['Stalls:', 'Read ahead:', 'Ran out of film:'].map((x) => line(s, x)).filter(Boolean).join(' · ') }, (s.rows || []).filter((r) => r.label.indexOf('Stop at ') === 0)), []);
+  const earlier = list.slice(1).reduce((out, s) => out.concat({ label: about(s), sub: ['Stalls:', 'Read ahead:', 'Ran out of film:'].map((x) => line(s, x)).filter(Boolean).join(' · ') }, (s.rows || []).filter((r) => /^(Stop at |Done about it|Subtitle tracks)/.test(r.label))), []);
   return [{ label: about(list[0]) }].concat(list[0].rows || [], earlier.length ? [{ label: 'Before that:' }].concat(earlier) : []);
 }
 

@@ -3,8 +3,9 @@
 // The app's helper on the TV fetches the film in pieces, gives up connections that are slow or silent
 // and keeps up to a minute or so of it in memory; the TV's player reads from the helper. So a stall
 // has two very different causes now, and the helper can tell them apart:
-//   - it has the next part of the film and the player isn't taking it: the player is stuck, and
-//     opening the video again gets it going (what is held in memory is still there);
+//   - it has the next part of the film and the player stands still all the same. Seen on the user's TV
+//     (2026-12-28: 88 MB in hand, a stop of 3 s every 17 s, an hour into an episode): the player doesn't
+//     get over that by itself. A new start inside the same video, or opening it again, does it;
 //   - it has nothing either: the host is too slow on every connection. Opening again would change
 //     nothing; the helper is already trying new ones, and the plain link would be just one more. Only
 //     when the helper gets nothing at all is the plain link tried, and only for a while (REST_MS).
@@ -17,6 +18,8 @@ const COMFORT_SHARE = 0.7; // ...others may use the line too...
 const KEEP_ON = 0.6; // ...and go on until this much of that is left
 const LATELY_S = 6; // the helper having had nothing in these last seconds is why the player stands still now
 export const STUCK_MS = 4000; // a player that has film waiting for it gets this long to go on by itself
+const AGAIN_MS = 100000; // a second such stop within this: it goes on like that
+const HELD_MS = 150000; // what was done about it has helped when there was no other stop for this long
 export const REST_MS = 5 * 60 * 1000; // how long the plain link is used before reading ahead again
 
 // A link worth reading ahead: a plain file on the internet. Not a playlist (HLS, DASH), whose parts are
@@ -29,7 +32,9 @@ export function eligible(url) {
 // come in after it through at once: by the time anybody asks there is plenty again.
 // state: its last answer (/api/stream), null: it gave none.
 export function starved(state) {
-  if (!state || !state.active || state.ahead < state.need * ENOUGH_S) return true;
+  if (!state) return true;
+  if (!state.active) return !state.content; // the player hung up with all it wanted, or the helper is out of it
+  if (state.ahead < state.need * ENOUGH_S) return true;
   return (state.trace || []).slice(-LATELY_S).filter((s) => s[3] >= 2).length >= 2;
 }
 
@@ -89,36 +94,60 @@ export function explain(state) {
   let why = 'cause unclear';
   if (starved(state)) why = 'the film came in too slowly';
   else if (most(7) >= 1000) why = 'the TV was too busy to pass the film on';
-  else if (sum(6) >= quarters / 2) why = 'the TV\'s player had film and stood still';
+  else if (sum(6) >= quarters / 2 || state.content) why = 'the TV\'s player had film and stood still';
   const now = last[last.length - 1];
-  const low = all.reduce((n, s) => Math.min(n, s[0]), now[0]);
   return {
     why: why,
-    sub: 'reserve ' + last[0][0] + ' → ' + now[0] + ' MB in ' + last.length + ' s, lowest ' + low + ' in ' + all.length + ' s · in ' + perSec(1) + ', out ' + perSec(2) + ' MB/s · ' + now[4] + ' connections · free ' + now[5] + ' MB' + (most(7) >= 300 ? ' · late ' + most(7) + ' ms' : ''),
+    // Short: the TV cuts a line off after some 70 letters.
+    sub: 'reserve ' + last[0][0] + ' → ' + now[0] + ' MB · late ' + most(7) + ' ms · out ' + perSec(2) + ', in ' + perSec(1) + ' MB/s · free ' + now[5] + ' MB',
   };
 }
 
 export function Judge() {
   let withData = 0;
   let without = 0;
+  let stood = []; // when the player stood still with film waiting, lately
+  let tried = null; // what was done about it last: { what, at, judged }
+  let cure = ''; // what has helped in this video: done at the first sign from then on
+
+  // The player stands still with film waiting for it. Returns 'wait' (one stop may be over by itself),
+  // 'refresh' (a seek to where it is: the player starts its decoders afresh) or 'reopen'.
+  function standing(now) {
+    if (tried && !tried.judged) {
+      tried.judged = true;
+      if (now - tried.at >= HELD_MS) cure = tried.what;
+      else if (cure === tried.what) cure = '';
+    }
+    stood = stood.filter((t) => now - t < AGAIN_MS).concat(now);
+    const before = tried && now - tried.at < HELD_MS ? tried.what : '';
+    if (before === 'refresh') return 'reopen';
+    if (before === 'reopen') return 'wait'; // just done: more of it is only more waiting
+    if (cure) return cure;
+    return stood.length < 2 ? 'wait' : 'refresh';
+  }
+
   let had = -1; // what had come in at the last bad spell (bytes)
   return {
     // what: the answer of lib/streamwatch.js to a stall. Returns what to do about it: the same,
-    // 'leave' when next to nothing comes in through the helper: the plain link, for a while, or
-    // 'wait': film is there for the player. Most such stops are over in two seconds, and opening the
-    // video again takes longer and empties the player: only if it still stands after STUCK_MS.
-    stall: (what, state) => {
+    // 'leave' when next to nothing comes in through the helper: the plain link, for a while, or, when
+    // film is there for the player, 'wait', 'refresh' or 'reopen' (standing()).
+    stall: (what, state, now) => {
       const dry = starved(state);
       if (dry) without++;
       else withData++;
-      if (what === 'reconnect' && !dry) return 'wait';
+      if (!dry) return standing(now);
       if (what !== 'reconnect') return what;
       const bytes = state ? state.bytes : 0;
       const stuck = had >= 0 && bytes - had < (state ? state.need * TRICKLE_S : 1);
       had = stuck ? -1 : bytes;
       return stuck ? 'leave' : 'stall';
     },
-    summary: () => ({ withData: withData, without: without }),
+    // It was done: 'refresh' or 'reopen'.
+    did: (what, now) => {
+      tried = { what: what, at: now, judged: false };
+      stood = [];
+    },
+    summary: () => ({ withData: withData, without: without, cure: cure }),
   };
 }
 

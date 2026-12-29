@@ -15,6 +15,7 @@ test('starved: less than two seconds of film in the helper, or no answer from it
   assert.equal(starved(state(30 * MB)), false);
   assert.equal(starved(state(MB)), true);
   assert.equal(starved(Object.assign(state(30 * MB), { active: false })), true);
+  assert.equal(starved(Object.assign(state(0), { active: false, content: true })), false); // it asks for nothing: it is full
   assert.equal(starved(null), true);
 });
 
@@ -32,7 +33,8 @@ test('starved a moment ago: the late piece came, and with it all that had waited
 test('what a stop was: the film too slow, the player itself, or a busy TV', () => {
   const dryRun = explain(after(state(0), [sec(32, 0, 4), sec(12, 0, 2), sec(0, 4, 0), sec(0, 4, 0)]));
   assert.equal(dryRun.why, 'the film came in too slowly');
-  assert.match(dryRun.sub, /^reserve 32 → 0 MB in 4 s, lowest 0 in 4 s · in 2\.3, out 2\.3 MB\/s · 3 connections · free 200 MB$/);
+  assert.equal(dryRun.sub, 'reserve 32 → 0 MB · late 0 ms · out 2.3, in 2.3 MB/s · free 200 MB');
+  assert.ok(dryRun.sub.length <= 72);
   assert.equal(explain(after(state(40 * MB), Array(12).fill(sec(40, 0, 4)))).why, "the TV's player had film and stood still");
   assert.equal(explain(after(state(40 * MB), Array(12).fill(sec(40, 0, 0, 1800)))).why, 'the TV was too busy to pass the film on');
   assert.equal(explain(after(state(40 * MB), Array(12).fill(sec(40, 0, 0)))).why, 'cause unclear');
@@ -41,13 +43,44 @@ test('what a stop was: the film too slow, the player itself, or a busy TV', () =
 });
 
 const dry = (bytes) => Object.assign(state(0), { bytes });
-test('a stall with film waiting is the player: give it a moment; without, reopening is no help', () => {
+test('a stall without film: reopening is no help', () => {
   const j = Judge();
-  assert.equal(j.stall('stall', state(30 * MB)), 'stall');
-  assert.equal(j.stall('reconnect', state(30 * MB)), 'wait');
-  assert.equal(j.stall('reconnect', dry(100 * MB)), 'stall');
-  assert.equal(j.stall('slow', dry(110 * MB)), 'slow');
-  assert.deepEqual(j.summary(), { withData: 2, without: 2 });
+  assert.equal(j.stall('stall', dry(90 * MB), 0), 'stall');
+  assert.equal(j.stall('reconnect', dry(100 * MB), 1000), 'stall');
+  assert.equal(j.stall('slow', dry(110 * MB), 2000), 'slow');
+  assert.deepEqual(j.summary(), { withData: 0, without: 3, cure: '' });
+});
+
+const S = 1000;
+const full = state(30 * MB);
+// The stops at `times` (s); what is answered is done at once.
+function stops(j, times) {
+  return times.map((t) => {
+    const what = j.stall('stall', full, t * S);
+    if (what === 'refresh' || what === 'reopen') j.did(what, t * S);
+    return what;
+  });
+}
+
+test('the player stands still with film waiting: once may be nothing, twice is not', () => {
+  // The report of 2026-12-28: 3 s every 17 s of film. Until fork.16 nothing was ever done about those.
+  assert.deepEqual(stops(Judge(), [0, 20]), ['wait', 'refresh']);
+  assert.deepEqual(stops(Judge(), [0, 200, 400]), ['wait', 'wait', 'wait']); // far apart
+});
+
+test('a refresh that does not hold: the video is opened again, and no more than that for a while', () => {
+  assert.deepEqual(stops(Judge(), [0, 20, 40, 60, 80, 100]), ['wait', 'refresh', 'reopen', 'wait', 'wait', 'wait']);
+  assert.deepEqual(stops(Judge(), [0, 20, 40, 60, 150, 195]), ['wait', 'refresh', 'reopen', 'wait', 'wait', 'refresh']);
+});
+
+test('what has helped once is done at the first sign the next time', () => {
+  const j = Judge();
+  assert.deepEqual(stops(j, [0, 20, 1220]), ['wait', 'refresh', 'refresh']);
+  assert.equal(j.summary().cure, 'refresh');
+  assert.deepEqual(stops(j, [2500]), ['refresh']);
+  const k = Judge();
+  assert.deepEqual(stops(k, [0, 20, 40, 1240, 1260]), ['wait', 'refresh', 'reopen', 'reopen', 'wait']);
+  assert.equal(k.summary().cure, ''); // this time it did not hold
 });
 
 test('a slow host is not left: one plain connection would be slower still. One that sends nothing is', () => {
