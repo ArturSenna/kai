@@ -98,7 +98,12 @@ test('a film that does not start: the TV or the file host', () => {
   assert.equal(fault({ asked: 0, errors: 0, waiting: false }), 'tv'); // it never came for it
   assert.equal(fault({ asked: 3, errors: 0, waiting: false }), 'tv'); // it was given what it asked for
   assert.equal(fault({ asked: 2, errors: 0, waiting: true }), 'host');
-  assert.equal(fault({ asked: 2, errors: 4, waiting: false }), 'host');
+  assert.equal(fault({ asked: 2, errors: 4, waiting: false }), 'host'); // a helper from before fork.17
+  // One failed connection an hour ago says nothing about now.
+  assert.equal(fault({ asked: 2, errors: 4, waiting: false, active: true, given: 900000, ahead: 0 }), 'tv');
+  assert.equal(fault({ asked: 2, errors: 4, waiting: false, active: false, content: true }), 'tv');
+  assert.equal(fault({ asked: 2, errors: 0, waiting: false, active: false, content: false }), 'host'); // it left while something was owed to it
+  assert.equal(fault({ asked: 2, errors: 0, waiting: false, active: true, given: 0, ahead: 0 }), 'host');
 });
 
 test('the PC may read along once enough is in hand', () => {

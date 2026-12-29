@@ -119,6 +119,13 @@ function windowBytes() {
   return windowFor(freeMemory(), (taken + pool.length) * LIMITS.block);
 }
 
+// What may be held for a while when the player comes back to a place before what is there: more than the
+// window where the TV has the memory for it.
+function budget() {
+  var ours = (taken + pool.length) * LIMITS.block;
+  return Math.max(windowBytes(), Math.floor((freeMemory() + ours - LIMITS.reserve) * LIMITS.memoryShare));
+}
+
 function takeBlock() {
   taken++;
   if (pool.length) return pool.pop();
@@ -133,8 +140,14 @@ function giveBlock(b) {
 // The TV is running out of memory: the far end of what was read goes, all but the least there has to be.
 function shed(feed) {
   if (freeMemory() >= LIMITS.low) return;
+  cutBack(feed, LIMITS.minWindow);
+  pool = [];
+}
+
+// Lets go of whole pieces that begin more than `room` bytes past the player.
+function cutBack(feed, room) {
   var last = feed.spans[feed.spans.length - 1];
-  while (last && last.from >= feed.pos + LIMITS.minWindow) {
+  while (last && last.from >= feed.pos + room) {
     stopCall(last);
     feed.spans.pop();
     last = feed.spans[feed.spans.length - 1];
@@ -145,7 +158,6 @@ function shed(feed) {
     giveBlock(feed.blocks[n]);
     delete feed.blocks[n];
   });
-  pool = [];
 }
 
 // ---------- One stream ----------
@@ -454,7 +466,8 @@ function judge(feed, now) {
   var first = urgent(feed);
   feed.spans.slice().forEach(function (s) {
     if (!s.call) return;
-    var waits = s === first ? LIMITS.urgentShare : 1;
+    // (Looking the link up again takes the time it takes: cut short, it would have to start over.)
+    var waits = s === first && file.lookup !== s ? LIMITS.urgentShare : 1;
     if (!s.firstAt) {
       if (now - s.askedAt > (file.lookup === s ? LIMITS.lookupMs : LIMITS.noAnswerMs) * waits) swap(feed, s, 'no answer', true);
       return;
@@ -474,7 +487,8 @@ function judge(feed, now) {
     // Not even its share, and this host has done better: draw again.
     if (s.rate < need(file) / count && s.rate < (typical ? typical / 2 : Infinity) && s.swaps < LIMITS.swapsPerPiece) return swap(feed, s, 'too slow');
     // As fast as they get here, but one is not enough: another connection takes the second half.
-    if (count <= lanes(file, now) && lanes(file, now) > 1 && left >= LIMITS.minPiece && mayAsk(file, now)) {
+    var most = now < (file.capUntil || 0) ? file.cap : Math.min(lanes(file, now) + 1, LIMITS.topLanes);
+    if (count < most && left >= LIMITS.minPiece && mayAsk(file, now)) {
       var half = s.at + Math.floor(left / 2);
       var other = piece(half, s.to);
       s.to = half;
@@ -514,7 +528,8 @@ function plan(feed) {
   for (var i = 0; i < feed.spans.length; i++) {
     var s = feed.spans[i];
     if (s.call || s.at >= s.to || now < s.retryAt) continue;
-    if (count >= Math.max(most, 1) && s.to > feed.pos + LIMITS.minPiece) continue; // the one being waited for goes anyway
+    // The one being waited for goes anyway, but not past what the host said it takes.
+    if (count >= Math.max(most, 1) && (s.to > feed.pos + LIMITS.minPiece || now < (file.capUntil || 0))) continue;
     if (!mayAsk(file, now)) return;
     ask(feed, s);
     if (s.call) count++;
@@ -775,6 +790,7 @@ function rewind(feed, start) {
     }
   });
   feed.pos = feed.flushed = start;
+  cutBack(feed, budget());
 }
 
 // Answers the player's request for `file` ({ url, final, size, type, head, agent }).

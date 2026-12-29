@@ -76,6 +76,11 @@ export function needsRestart() {
   return isTizen() && !relay.missing() && !relay.hasOrder();
 }
 
+// This kind of device has a helper at all.
+export function expected() {
+  return relay.expected();
+}
+
 // Nobody answers for the helper, or only a copy too old to read films: a restart of the TV brings it.
 export function unreachable() {
   return relay.missing() || !relay.hasStream();

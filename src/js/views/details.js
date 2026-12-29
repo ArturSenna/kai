@@ -668,6 +668,11 @@ function DetailsView(type, id, opts) {
             });
             foldHeavy(g);
           }
+          if (pendingCount <= 0) {
+            if (loadingLine.parentNode) list.removeChild(loadingLine);
+            if (!all.length) list.appendChild(h('div.loading-line', { text: t('Nenhuma fonte encontrada.') }));
+            else if (!list.querySelector('.stream:not(.disabled)')) groups.forEach(unfold); // nothing else to pick
+          }
           // Mantém o foco na primeira fonte (a de maior prioridade) enquanto o usuário não mexer.
           if (focusFirst && (!autoFocused || nav.current() === autoFocused)) {
             const first = firstVisibleItem();
@@ -675,11 +680,6 @@ function DetailsView(type, id, opts) {
               autoFocused = first;
               nav.focus(first);
             }
-          }
-          if (pendingCount <= 0) {
-            if (loadingLine.parentNode) list.removeChild(loadingLine);
-            if (!all.length) list.appendChild(h('div.loading-line', { text: t('Nenhuma fonte encontrada.') }));
-            else if (!list.querySelector('.stream:not(.disabled)')) groups.forEach(unfold); // nothing else to pick
           }
           status();
           decideSmart(false);

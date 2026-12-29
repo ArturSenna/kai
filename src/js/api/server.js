@@ -25,15 +25,17 @@ export function check(urlOverride) {
     return Promise.resolve(status);
   }
   // Through the TV's helper when there is one (lib/relay.js): the server doesn't answer this page.
+  let helped = !relay.expected(); // asked the way that can work: not before the helper is up
   const mine = relay
     .ready()
+    .then((ok) => (helped = helped || ok))
     .then(() => getJSON(relay.through(u + 'settings', 4000), { timeout: 4000, quiet: true }))
     .then((r) => {
       status = { ok: true, checkedAt: Date.now(), url: u, version: r && r.values && r.values.serverVersion };
       return status;
     })
     .catch(() => {
-      status = { ok: false, checkedAt: Date.now(), url: u };
+      status = { ok: false, checkedAt: helped ? Date.now() : 0, url: u };
       return status;
     });
   checking = mine;

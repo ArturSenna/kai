@@ -32,6 +32,30 @@ test('a reopened player finds what was read ahead, and only the stretch before i
   assert.deepEqual(twice.map((c) => c.from), [], 'of the reserve itself nothing is asked for again');
 });
 
+test('a reopened player on a TV short of memory: what is held stays within the window', opts, async (t) => {
+  const usual = readahead.LIMITS.reserve;
+  readahead.LIMITS.reserve = 1e15; // nothing to spare
+  t.after(() => (readahead.LIMITS.reserve = usual));
+  const s = await setup(t, () => ({ rate: 20000 * KB }));
+  const film = filmAt(s.url);
+  const first = reader(film, 0);
+  await first.take(2600 * KB);
+  await sleep(300);
+  const held = first.body().length;
+  first.hangUp();
+  const again = reader(film, held - 1500 * KB);
+  let most = 0;
+  const watch = setInterval(() => (most = Math.max(most, readahead.held().taken)), 2);
+  await again.take(200 * KB); // it takes little: all of the stretch before what was held comes in meanwhile
+  await sleep(400);
+  clearInterval(watch);
+  assert.ok(most * 64 <= 1536 + 512 + 128 + 192, `${most * 64} KB held`);
+  await again.take(3000 * KB);
+  const from = held - 1500 * KB;
+  assert.ok(again.body().equals(FILM.subarray(from, from + again.body().length)));
+  again.hangUp();
+});
+
 test('a player that goes elsewhere: the old place is given up after a while', opts, async (t) => {
   const s = await setup(t, () => ({ rate: 6000 * KB }));
   const film = filmAt(s.url);

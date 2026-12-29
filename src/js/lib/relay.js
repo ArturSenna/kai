@@ -36,6 +36,11 @@ export function ready() {
   return pending;
 }
 
+// There is a helper on this kind of device (not on an LG TV).
+export function expected() {
+  return ENABLED;
+}
+
 // The helper is expected here but isn't relaying (not running, or an older copy still loaded).
 export function missing() {
   return ENABLED && !state.ok;

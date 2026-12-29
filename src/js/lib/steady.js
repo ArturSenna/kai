@@ -43,7 +43,12 @@ export function starved(state) {
 export function fault(state) {
   if (!state) return '';
   if (!state.asked) return 'tv';
-  return state.waiting || state.errors > 0 ? 'host' : 'tv';
+  if (state.waiting) return 'host';
+  if (state.content) return 'tv'; // it hung up with all it had asked for
+  if (state.active) return state.given > 0 || state.ahead > 0 ? 'tv' : 'host';
+  // It hung up while something was owed to it. (A helper from before fork.17 doesn't say: its errors, of
+  // the whole film so far, are all there is to go by.)
+  return state.content === false || state.errors > 0 ? 'host' : 'tv';
 }
 
 // ---- The start ----

@@ -152,7 +152,11 @@ function PlayerView(opts) {
   }
 
   // ---------- Carregamento ----------
+  let changing = false; // `video` and `stream` are the next ones already, the TV still has the last one
+
   function start() {
+    changing = true;
+    videoEl.pause();
     setTitle();
     showSpinner(true);
     message('');
@@ -224,6 +228,7 @@ function PlayerView(opts) {
         hasPlayed = false;
         videoEl.autoplay = true;
         videoEl.src = src;
+        changing = false;
         watchHelper();
         freeBackgroundMemory();
         loadSubtitles();
@@ -368,7 +373,7 @@ function PlayerView(opts) {
 
   // Why the video isn't being read ahead, '' when it is, or when that isn't meant for it.
   function whyNotSteady() {
-    if (fed || !steadyFits()) return '';
+    if (fed || !steadyFits() || !fileaudio.expected()) return '';
     if (store.settings().steadyStream === false) return 'user';
     if (steadyOff || !worthTrying('all')) return 'tv';
     if (Date.now() < steadyRestUntil) return 'host';
@@ -755,10 +760,10 @@ function PlayerView(opts) {
       if (throughHelper()) noteTrial(ownTrack !== null ? 'track' : 'all', true);
       if (bare) noteTrial('bare', true);
       // Something else of this video plays: it was the stream the TV didn't want, not the film.
-      refused.filter((r) => !r.noted).forEach((r) => {
-        r.noted = true;
-        noteTrial(r.kind, false);
-      });
+      // Of several steps back the last one made the difference; the ones before it may be innocent.
+      const last = refused[refused.length - 1];
+      if (last && !last.noted) noteTrial(last.kind, false);
+      refused.forEach((r) => (r.noted = true));
       if (audioAfterReopen !== null) {
         // The TV is to be asked for the track: a stalled video was reopened (it went back to the file's
         // first one), or it can't be given a stream with the track put first.
@@ -808,6 +813,7 @@ function PlayerView(opts) {
     checkUpNext();
   });
   videoEl.addEventListener('ended', () => {
+    if (changing || searching) return; // the next one is on its way
     saveProgress();
     watched.record(video.id, 1);
     if (opts.isSeries && nextVideo() && !upNextCancelled) playNext();
@@ -1560,6 +1566,7 @@ function PlayerView(opts) {
   }
 
   function transcode() {
+    changing = false;
     triedTranscode = true;
     ownTrack = null;
     fed = false;
@@ -2333,14 +2340,17 @@ function PlayerView(opts) {
   }
 
   // Próximo episódio: mantém o mesmo "bingeGroup" (mesma qualidade/fonte) quando possível.
+  let searching = false;
   function playNext() {
     const nv = nextVideo();
-    if (!nv) return;
+    if (!nv || searching || changing) return;
+    searching = true;
     saveProgress();
     const group = stream.behaviorHints && stream.behaviorHints.bingeGroup;
     showSpinner(true);
     message(t('Procurando o próximo episódio...'));
     addons.fetchStreams(meta.type, nv.id).then((list) => {
+      searching = false;
       if (!alive) return;
       const match = group ? list.find((s) => s.behaviorHints && s.behaviorHints.bingeGroup === group) : null;
       if (match && (!server.needsServer(match) || server.isAvailable())) {
@@ -2356,13 +2366,13 @@ function PlayerView(opts) {
         router.pop();
         openDetails(meta.type, meta.id, { videoId: nv.id, autoStreams: true });
       }
-    });
+    }).catch(() => (searching = false));
   }
 
   // ---------- Progresso ----------
   function saveProgress() {
     const d = videoEl.duration;
-    if (!(d > 0) || !isFinite(d) || !videoEl.currentTime) return;
+    if (changing || !(d > 0) || !isFinite(d) || !videoEl.currentTime) return;
     const delta = watchedDelta;
     watchedDelta = 0;
     if (meta.id === 'dev') return; // teste de desenvolvimento: não mexe na biblioteca

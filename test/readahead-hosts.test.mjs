@@ -22,6 +22,41 @@ test('a host that says "too many": no more than it was serving then, after the w
   for (const c of after) assert.ok(at(c.at) <= served, `${at(c.at)} at once, it took ${served}`);
 });
 
+test('a host that takes two connections: refused once, not again and again', opts, async (t) => {
+  let s = null;
+  const busy = (e) => (s ? s.log : []).filter((c) => c !== e && !c.closed && !c.no && c.sent <= c.to - c.from).length;
+  s = await setup(t, (e) => (busy(e) >= 2 ? ((e.no = true), { status: 429, headers: { 'Retry-After': '1' } }) : { rate: 420 * KB }));
+  s.status(SIZE / (900 * KB)); // more than two of them bring: pieces are late all along
+  await s.play(0, { rate: 900 * KB, most: 4500 * KB });
+  const refused = s.log.filter((c) => c.no).length;
+  assert.equal(refused, 1, refused + ' refusals');
+});
+
+test('a link that takes long to look up again is given the time, also when film runs short', opts, async (t) => {
+  let dead = false;
+  const slow = 450; // more than the urgent share of the wait, less than the wait
+  const host = http.createServer((req, res) => {
+    if (req.url === '/link') return setTimeout(() => res.writeHead(302, { Location: '/film' + (dead ? 2 : 1) }).end(), dead ? slow : 0);
+    if (req.url === '/film1' && dead) return req.socket.destroy();
+    const [, a, b] = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range);
+    const to = b ? Math.min(Number(b), SIZE - 1) : SIZE - 1;
+    if (Number(a) > 1500 * KB) dead = true;
+    if (req.url === '/film1' && dead) return req.socket.destroy();
+    res.writeHead(206, { 'Content-Type': 'video/x-matroska', 'Content-Length': to - a + 1, 'Content-Range': `bytes ${a}-${to}/${SIZE}` });
+    res.end(FILM.subarray(Number(a), to + 1));
+  });
+  await new Promise((r) => host.listen(0, r));
+  const helper = http.createServer((req, res) => filetracks.stream(req, res, req.url));
+  await new Promise((r) => helper.listen(0, '127.0.0.1', r));
+  t.after(() => [host, helper].forEach((x) => (x.closeAllConnections(), x.close())));
+  const file = await new Promise((resolve, reject) => filetracks.list(`http://${lan.address}:${host.address().port}/link`, 'TV', (e, r) => (e ? reject(e) : resolve(r))));
+  const res = await fetch(`http://127.0.0.1:${helper.address().port}/api/stream/${file.id}/all/video.mkv`);
+  const parts = [];
+  for await (const d of res.body) parts.push(Buffer.from(d));
+  assert.ok(Buffer.concat(parts).equals(FILM));
+  assert.ok(filetracks.streamStatus(file.id).links <= 3, filetracks.streamStatus(file.id).links + ' look-ups');
+});
+
 test('a host that is gone for good: a broken stream, not a short film', opts, async (t) => {
   const s = await setup(t, (c) => (c.n < 2 ? {} : { refuse: true }));
   await assert.rejects(s.play(0, {}));
